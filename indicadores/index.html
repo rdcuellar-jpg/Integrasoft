@@ -167,27 +167,23 @@
 
     <!-- SEGUIMIENTO -->
     <section class="panel" data-panel="seguimiento" hidden>
-      <p class="intro">Solo HU con En flujo = Abierto. El módulo se toma de la columna Módulo afectado del Excel.</p>
+      <p class="intro">Solo HU con En flujo = Abierto. Cada barra muestra las HU y su % sobre el total de HU abiertas. El módulo se toma de la columna Módulo afectado del Excel.</p>
       <div class="graficos">
         <figure class="tarjeta ancho">
           <figcaption>HU abiertas por Cliente y Tipo de Solicitud</figcaption>
           <div class="lienzo lienzo-alto"><canvas id="g-seg-cliente"></canvas></div>
-          <div class="tabla-scroll"><table class="tabla" id="t-seg-cliente"></table></div>
         </figure>
         <figure class="tarjeta ancho">
           <figcaption>HU abiertas por Sprint</figcaption>
           <div class="lienzo"><canvas id="g-seg-sprint"></canvas></div>
-          <div class="tabla-scroll"><table class="tabla" id="t-seg-sprint"></table></div>
         </figure>
         <figure class="tarjeta ancho">
           <figcaption>HU abiertas por Módulo</figcaption>
           <div class="lienzo lienzo-alto"><canvas id="g-seg-modulo"></canvas></div>
-          <div class="tabla-scroll"><table class="tabla" id="t-seg-modulo"></table></div>
         </figure>
         <figure class="tarjeta ancho">
           <figcaption>HU abiertas por Asignado a</figcaption>
           <div class="lienzo"><canvas id="g-seg-asignado"></canvas></div>
-          <div class="tabla-scroll"><table class="tabla" id="t-seg-asignado"></table></div>
         </figure>
       </div>
     </section>
@@ -222,7 +218,7 @@
       <section class="bloque" aria-labelledby="t-av-esfuerzo">
         <div class="bloque-cab">
           <h2 id="t-av-esfuerzo">Esfuerzo por acción</h2>
-          <p>Una HU suma el esfuerzo de las acciones anteriores a su estado. Se edita en Configuración.</p>
+          <p>Cada Historia de Usuario suma el % de la acción en la que está y el de las acciones anteriores; Pruebas funcionales llega a 90% y Despliegue (Entrega a Operaciones y cierre) a 100%. Se edita en Configuración.</p>
         </div>
         <div class="tabla-scroll"><table class="tabla av-esfuerzo" id="t-av-esfuerzo-tabla"></table></div>
       </section>
@@ -302,7 +298,7 @@
           </div>
         </div>
         <p class="nota" id="sp-id-nota"></p>
-        <div class="tabla-scroll tabla-detalle"><table class="tabla" id="t-sp-id-tabla"></table></div>
+        <div class="lienzo" id="sp-id-lienzo"><canvas id="g-sp-id" aria-label="Avance por ID de las HU del sprint"></canvas></div>
       </section>
     </section>
 
@@ -407,9 +403,11 @@
         </div>
         <div class="tarjeta ancho">
           <h3>Avance por estado</h3>
-          <p class="nota">Una acción por línea, en orden, con el formato <code>Acción =&gt; % del esfuerzo =&gt; estados del ERP separados por ;</code>. Los % deben sumar 100. Las HU en fase Cerrado (Entrega a Operaciones, Entrega cliente, cerradas) cuentan al 100% y los estados no mencionados suman 0%.</p>
+          <p class="nota">Una acción por línea, en orden, con el formato <code>Acción =&gt; % del esfuerzo =&gt; estados del ERP separados por ;</code>. Los % deben sumar 100. La última acción (Despliegue: Entrega a Operaciones, Entrega cliente) incluye el resto de la fase Cerrado al 100%; los estados no mencionados suman 0%. Con épicas, el avance de cada épica es el promedio de sus HU.</p>
           <textarea id="cfg-avance" rows="6" spellcheck="false"></textarea>
           <label class="check-cfg"><input type="checkbox" id="cfg-avance-actual"> Sumar también la acción del estado actual (si no, solo las anteriores)</label>
+          <p class="nota">Estados con porcentaje fijo, uno por línea con el formato <code>Estado =&gt; %</code>. Se aplican antes que la tabla de acciones.</p>
+          <textarea id="cfg-avance-fijos" rows="2" spellcheck="false" aria-label="Estados con porcentaje fijo"></textarea>
           <div class="zona-botones">
             <button class="btn btn-primario" id="btn-guardar-avance" type="button">Aplicar avance</button>
           </div>

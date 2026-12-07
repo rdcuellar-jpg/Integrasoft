@@ -53,15 +53,20 @@
   // las HU en fase Cerrado (Entrega a Operaciones, Entrega cliente, CIERRE…) van al 100%
   // y los estados no mencionados suman 0%.
   var AVANCE = {
+    version: 3,
     acciones: [
       { accion: 'Levantamiento de requerimientos', esfuerzo: 0.10, estados: ['Levantamiento Requerimiento'] },
       { accion: 'Especificaciones funcionales', esfuerzo: 0.15, estados: ['especificaciones Funcionales'] },
       { accion: 'Aprobación cliente', esfuerzo: 0.05, estados: ['Aprobación cliente'] },
       { accion: 'Desarrollo', esfuerzo: 0.45, estados: ['En desarrollo'] },
-      { accion: 'Pruebas funcionales y documentación', esfuerzo: 0.25, estados: ['Pruebas funcionales y Documentación'] }
+      { accion: 'Pruebas funcionales y documentación', esfuerzo: 0.15, estados: ['Pruebas funcionales y Documentación'] },
+      // Despliegue: Entrega a Operaciones, Entrega cliente y el resto de la fase Cerrado (CIERRE, Cierre…)
+      { accion: 'Despliegue', esfuerzo: 0.10, estados: ['Entrega a Operaciones', 'Entrega cliente'] }
     ],
-    // false: la HU suma solo las acciones anteriores a su estado (la actual está en curso)
-    incluirActual: false
+    // true: la HU suma la acción de su estado y las anteriores
+    incluirActual: true,
+    // Estados con un % fijo (se revisan antes de la tabla de acciones)
+    fijos: []
   };
 
   // Avance de los paquetes Diseño y Desarrollo relacionados con las HU (Avance del sprint,
@@ -139,7 +144,7 @@
     id: 'ID', asunto: 'Asunto', sprint: 'Sprint', tipo: 'Tipo', tipoSolicitud: 'Tipo de Solicitud',
     cliente: 'Cliente', estado: 'Estado', trabajo: 'Trabajo', trabajoTotal: 'Trabajo total',
     asignado: 'Asignado a', fechaInicio: 'Fecha de inicio', fechaFin: 'Fecha de finalización',
-    precision: 'Precisión HU', responsable: 'Responsable',
+    precision: 'Precisión HU', responsable: 'Responsable', clasificacion: 'Clasificación de Épica',
     puntos: 'Puntos de Historia', tiempo: 'Tiempo invertido',
     // El módulo viene de la columna "Módulo afectado" del ERP (si no está, se acepta "Módulo")
     modulo: ['Módulo afectado', 'Módulo']
@@ -159,12 +164,12 @@
     return texto(s).toLowerCase();
   }
 
-  /** Coincidencia tipo COUNTIFS: sin distinguir mayúsculas y con comodines * y ?. */
+  /** Coincidencia tipo COUNTIFS: sin distinguir mayúsculas ni tildes y con comodines * y ?. */
   function coincideCriterio(valor, patron) {
-    var p = texto(patron);
+    var p = sinTildes(patron);
     if (!p) return texto(valor) === '';
     var re = p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
-    return new RegExp('^' + re + '$', 'i').test(texto(valor));
+    return new RegExp('^' + re + '$', 'i').test(sinTildes(valor));
   }
 
   /** Convierte "dd-mm-aaaa", Date o serial de Excel a Date (o null). */
@@ -308,7 +313,76 @@
     var columnas = {};
     Object.keys(m).forEach(function (k) { columnas[k] = true; });
     if (mr) columnas.relaciones = true;
-    return { registros: registros, filasLeidas: filasLeidas, filaEncabezado: enc.fila + 1, columnas: columnas };
+    var hus = registros;
+    if (Object.keys(paquetes).some(function (k) { return esEpica(paquetes[k]); })) {
+      // El Excel trae épicas: se cuenta por épica (ver agruparEpicas)
+      registros = agruparEpicas(hus, opciones.estados || ESTADOS);
+      columnas.epicas = true;
+    } else {
+      hus.forEach(function (h) { h.horas = h.trabajoTotal; });
+    }
+    return { registros: registros, hus: hus, filasLeidas: filasLeidas, filaEncabezado: enc.fila + 1, columnas: columnas };
+  }
+
+  function esEpica(p) { return sinTildes(p.tipo) === 'epica'; }
+
+  /**
+   * Convierte las HU en épicas: cada épica (bloque Relaciones, Tipo Épica) agrupa una o varias HU.
+   * - La cantidad se cuenta por épica; el estado es el de la HU relacionada menos avanzada
+   *   (orden de la tabla de fases; las HU excluidas solo cuentan si todas lo están).
+   * - Horas ejecutadas = Tiempo invertido de la épica; Tipo de Solicitud = Clasificación de Épica.
+   * - Una HU sin épica se cuenta como su propia épica, con sus datos de HU.
+   */
+  function agruparEpicas(hus, estados) {
+    var orden = {};
+    estados.forEach(function (e, i) { orden[texto(e[0])] = i; });
+    var grupos = {}, lista = [];
+    hus.forEach(function (h) {
+      var epicas = h.relaciones.filter(esEpica);
+      if (!epicas.length) {
+        lista.push(Object.assign({}, h, { tipo: 'HU sin épica', horas: h.tiempo, hus: [h], esEpica: false }));
+        return;
+      }
+      epicas.forEach(function (e) {
+        if (!grupos[e.id]) { grupos[e.id] = { epica: e, hus: [] }; lista.push(grupos[e.id]); }
+        if (grupos[e.id].hus.indexOf(h) === -1) grupos[e.id].hus.push(h);
+      });
+    });
+    // Las HU sin épica usan la misma escritura de la Clasificación de Épica (Deuda Tecnica = Deuda Técnica)
+    var etiquetas = {};
+    lista.forEach(function (g) { if (g.epica && g.epica.clasificacion) etiquetas[sinTildes(g.epica.clasificacion)] = g.epica.clasificacion; });
+    return lista.map(function (g) {
+      if (!g.epica) {
+        if (etiquetas[sinTildes(g.tipoSolicitud)]) g.tipoSolicitud = etiquetas[sinTildes(g.tipoSolicitud)];
+        return g;
+      }
+      var e = g.epica, hs = g.hus;
+      var activas = hs.filter(function (h) { return h.considerada; });
+      var rep = (activas.length ? activas : hs).slice().sort(function (a, b) {
+        var oa = orden.hasOwnProperty(a.estado) ? orden[a.estado] : 999, ob = orden.hasOwnProperty(b.estado) ? orden[b.estado] : 999;
+        return oa - ob;
+      })[0];
+      var primero = function (campo) {
+        for (var i = 0; i < hs.length; i++) if (hs[i][campo] && hs[i][campo] !== SIN_MODULO) return hs[i][campo];
+        return '';
+      };
+      var relaciones = [];
+      hs.forEach(function (h) { h.relaciones.forEach(function (p) { if (!esEpica(p) && relaciones.indexOf(p) === -1) relaciones.push(p); }); });
+      var fin = e.fechaFin || rep.fechaFin;
+      return {
+        id: e.id, asunto: e.asunto || rep.asunto, tipo: 'Épica', esEpica: true, hus: hs,
+        cliente: e.cliente || rep.cliente, estado: rep.estado, estadoOriginal: rep.estadoOriginal,
+        fase: rep.fase, considerada: rep.considerada, enFlujo: rep.enFlujo,
+        trabajo: e.trabajo, trabajoTotal: e.trabajoTotal, horas: e.tiempo, tiempo: e.tiempo,
+        puntos: hs.reduce(function (s, h) { return s + h.puntos; }, 0),
+        asignado: rep.asignado, responsable: rep.responsable,
+        fechaInicio: e.fechaInicio || rep.fechaInicio, fechaFin: fin, mesFin: claveMes(fin),
+        tipoSolicitud: e.clasificacion || SIN_CLASIFICAR,
+        sprint: rep.sprint, precision: primero('precision'),
+        modulo: e.modulo || primero('modulo') || SIN_MODULO,
+        relaciones: relaciones, fila: rep.fila
+      };
+    });
   }
 
   /**
@@ -325,6 +399,8 @@
       p = paquetes[id] = {
         id: id, asunto: texto(get('asunto')), tipo: texto(get('tipo')), sprint: texto(get('sprint')),
         estado: texto(get('estado')), asignado: texto(get('asignado')), modulo: texto(get('modulo')),
+        cliente: texto(get('cliente')), clasificacion: texto(get('clasificacion')),
+        trabajo: numero(get('trabajo')), trabajoTotal: numero(get('trabajoTotal')),
         puntos: numero(get('puntos')), tiempo: numero(get('tiempo')),
         fechaInicio: parseFecha(get('fechaInicio')), fechaFin: parseFecha(get('fechaFin')),
         relacion: texto(fila[mr.tipoRelacion]), hus: []
@@ -352,20 +428,34 @@
     return resultado >= meta ? 'EN META' : 'FUERA DE META';
   }
 
-  function tipoNormalizado(h) {
-    return TIPOS_SOLICITUD.indexOf(h.tipoSolicitud) === -1 ? SIN_CLASIFICAR : h.tipoSolicitud;
+  function tipoNormalizado(h, tipos) {
+    return (tipos || TIPOS_SOLICITUD).indexOf(h.tipoSolicitud) === -1 ? SIN_CLASIFICAR : h.tipoSolicitud;
+  }
+
+  /**
+   * Tipos de Solicitud a mostrar: los de la plantilla; si la base trae otros
+   * (p. ej. la Clasificación de Épica), los que aparecen, de más a menos usados y Sin clasificar al final.
+   */
+  function tiposPresentes(registros) {
+    var n = {};
+    registros.forEach(function (h) { n[h.tipoSolicitud] = (n[h.tipoSolicitud] || 0) + 1; });
+    var otros = Object.keys(n).filter(function (t) { return TIPOS_SOLICITUD.indexOf(t) === -1; });
+    if (!otros.length) return TIPOS_SOLICITUD.slice();
+    return Object.keys(n).filter(function (t) { return t !== SIN_CLASIFICAR; })
+      .sort(function (a, b) { return n[b] - n[a] || a.localeCompare(b); }).concat([SIN_CLASIFICAR]);
   }
 
   /** Tabla cruzada: filas = valores de `campo`, columnas = Tipo de Solicitud. */
-  function cruzarPorTipo(lista, campo) {
+  function cruzarPorTipo(lista, campo, tipos) {
+    tipos = tipos || TIPOS_SOLICITUD;
     var filas = {};
     lista.forEach(function (h) {
       var k = h[campo] || (campo === 'asignado' ? 'Sin asignar' : '(vacío)');
       if (!filas[k]) {
         filas[k] = { nombre: k, total: 0 };
-        TIPOS_SOLICITUD.forEach(function (t) { filas[k][t] = 0; });
+        tipos.forEach(function (t) { filas[k][t] = 0; });
       }
-      filas[k][tipoNormalizado(h)]++;
+      filas[k][tipoNormalizado(h, tipos)]++;
       filas[k].total++;
     });
     var arr = Object.keys(filas).map(function (k) { return filas[k]; });
@@ -428,13 +518,16 @@
       { nombre: 'Cerrado', n: cerradas, pct: nC ? cerradas / nC : 0 }
     ];
 
-    var porTipo = ['Mejora Funcional', 'Deuda Tecnica', 'Desarrollo Contratado', 'Garantía', SIN_CLASIFICAR].map(function (t) {
-      var n = contar(consideradas, function (h) { return tipoNormalizado(h) === t; });
+    var tipos = tiposPresentes(registros);
+    var ordenTipos = tipos === TIPOS_SOLICITUD || tipos.join() === TIPOS_SOLICITUD.join()
+      ? ['Mejora Funcional', 'Deuda Tecnica', 'Desarrollo Contratado', 'Garantía', SIN_CLASIFICAR] : tipos;
+    var porTipo = ordenTipos.map(function (t) {
+      var n = contar(consideradas, function (h) { return tipoNormalizado(h, tipos) === t; });
       return { nombre: t, n: n, pct: nC ? n / nC : 0 };
     });
 
     var sinExcluido = consideradas.filter(function (h) { return !coincideCriterio(h.tipoSolicitud, par.tipoExcluidoBacklog) || !texto(par.tipoExcluidoBacklog); });
-    var horas = consideradas.reduce(function (s, h) { return s + h.trabajoTotal; }, 0);
+    var horas = consideradas.reduce(function (s, h) { return s + (h.horas !== undefined ? h.horas : h.trabajoTotal); }, 0);
     var horasContratadas = par.horasContratadas === '' || par.horasContratadas === null || par.horasContratadas === undefined
       ? null : Number(par.horasContratadas);
 
@@ -444,7 +537,7 @@
     var tiempo = conPuntos.reduce(function (s, h) { return s + h.tiempo; }, 0);
 
     var numDen = {
-      deuda: [contar(consideradas, function (h) { return h.tipoSolicitud === 'Deuda Tecnica'; }), nC],
+      deuda: [contar(consideradas, function (h) { return coincideCriterio(h.tipoSolicitud, 'Deuda Tecnica'); }), nC],
       backlog: [contar(sinExcluido, function (h) { return h.enFlujo === 'Cerrado'; }), sinExcluido.length],
       horas: [horas, horasContratadas],
       refinement: [contar(consideradas, function (h) { return h.precision === ''; }), nC],
@@ -500,10 +593,10 @@
     var abiertasLista = consideradas.filter(function (h) { return h.enFlujo === 'Abierto'; });
     var seguimiento = {
       total: abiertasLista.length,
-      porCliente: alFinal(cruzarPorTipo(abiertasLista, 'cliente'), SIN_CLIENTE),
-      porSprint: alFinal(cruzarPorTipo(abiertasLista, 'sprint'), SIN_SPRINT),
-      porModulo: alFinal(cruzarPorTipo(abiertasLista, 'modulo'), SIN_MODULO),
-      porAsignado: alFinal(cruzarPorTipo(abiertasLista, 'asignado'), 'Sin asignar')
+      porCliente: alFinal(cruzarPorTipo(abiertasLista, 'cliente', tipos), SIN_CLIENTE),
+      porSprint: alFinal(cruzarPorTipo(abiertasLista, 'sprint', tipos), SIN_SPRINT),
+      porModulo: alFinal(cruzarPorTipo(abiertasLista, 'modulo', tipos), SIN_MODULO),
+      porAsignado: alFinal(cruzarPorTipo(abiertasLista, 'asignado', tipos), 'Sin asignar')
     };
 
     return {
@@ -521,6 +614,7 @@
       anios: Object.keys(anios).map(Number).sort(),
       sinFecha: sinFecha,
       seguimiento: seguimiento,
+      tipos: tipos,
       consideradas: consideradas
     };
   }
@@ -567,17 +661,21 @@
       filas.push({ orden: i, accion: a.accion, esfuerzo: Number(a.esfuerzo) || 0, estados: a.estados || [],
         avance: cfg.incluirActual === false ? antes : acumulado });
     });
-    return { filas: filas, total: acumulado };
+    return { filas: filas, total: acumulado, fijos: (cfg.fijos || []).filter(function (f) { return texto(f[0]); }) };
   }
 
   /** Avance (0 a 1) de una HU y la acción en la que está. */
   function avanceHU(h, tabla) {
-    if (h.fase === 'Cerrado') return { avance: 1, accion: 'Ejecutada', orden: 99 };
+    var fijo = (tabla.fijos || []).find(function (f) { return coincideCriterio(h.estado, f[0]); });
+    if (fijo) return { avance: Number(fijo[1]) || 0, accion: texto(fijo[0]), orden: 98 };
     var e = normalizar(h.estado);
     for (var i = 0; i < tabla.filas.length; i++) {
       var f = tabla.filas[i];
       if (f.estados.some(function (x) { return normalizar(x) === e; })) return { avance: Math.min(1, f.avance), accion: f.accion, orden: f.orden };
     }
+    // El resto de la fase Cerrado cuenta 100% dentro de la última acción (Despliegue)
+    var ultima = tabla.filas[tabla.filas.length - 1];
+    if (h.fase === 'Cerrado') return { avance: 1, accion: ultima ? ultima.accion : 'Ejecutada', orden: ultima ? ultima.orden : 99 };
     return { avance: 0, accion: 'Sin avance definido', orden: -1 };
   }
 
@@ -585,20 +683,30 @@
     var tabla = tablaAvance(cfg);
     var lista = registros.filter(function (h) { return h.considerada; }).map(function (h) {
       var a = avanceHU(h, tabla);
-      return { hu: h, avance: a.avance, accion: a.accion, orden: a.orden };
+      // Una épica avanza como el promedio de sus HU (las excluidas no cuentan si hay otras)
+      var avance = a.avance;
+      if (h.hus && h.esEpica) {
+        var hs = h.hus.filter(function (x) { return x.considerada; });
+        if (hs.length) avance = hs.reduce(function (s, x) { return s + avanceHU(x, tabla).avance; }, 0) / hs.length;
+      }
+      return { hu: h, avance: avance, avanceEstado: a.avance, accion: a.accion, orden: a.orden };
     });
     var n = lista.length;
     var suma = lista.reduce(function (s, x) { return s + x.avance; }, 0);
     var porEstado = {};
+    // Los estados de la última acción (Despliegue: Entrega a Operaciones, Entrega cliente, cierre) se unifican en un solo estado
+    var ultima = tabla.filas[tabla.filas.length - 1];
     lista.forEach(function (x) {
-      var k = x.hu.estado;
-      if (!porEstado[k]) porEstado[k] = { estado: k, accion: x.accion, orden: x.orden, avance: x.avance, n: 0, originales: {} };
+      var k = ultima && x.orden === ultima.orden ? ultima.accion : x.hu.estado;
+      if (!porEstado[k]) porEstado[k] = { estado: k, accion: x.accion, orden: x.orden, avance: x.avanceEstado, n: 0, suma: 0, originales: {} };
       porEstado[k].n++;
-      if (x.hu.estadoOriginal && x.hu.estadoOriginal !== k) porEstado[k].originales[x.hu.estadoOriginal] = (porEstado[k].originales[x.hu.estadoOriginal] || 0) + 1;
+      porEstado[k].suma += x.avance;
+      var orig = k === x.hu.estado ? x.hu.estadoOriginal : (x.hu.estadoOriginal || x.hu.estado);
+      if (orig && orig !== k) porEstado[k].originales[orig] = (porEstado[k].originales[orig] || 0) + 1;
     });
     var estados = Object.keys(porEstado).map(function (k) { return porEstado[k]; })
       .sort(function (a, b) { return a.avance - b.avance || a.orden - b.orden || b.n - a.n; });
-    estados.forEach(function (e) { e.aporte = n ? e.avance * e.n / n : 0; });
+    estados.forEach(function (e) { e.aporte = n ? e.suma / n : 0; });
     var tramos = [
       { nombre: 'Sin avance (0%)', min: 0, max: 0 },
       { nombre: '1% a 49%', min: 0.0001, max: 0.4999 },
@@ -652,7 +760,10 @@
     return { avance: 0, accion: 'Sin iniciar', orden: -1 };
   }
 
-  /** Paquetes Diseño y Desarrollo (únicos) relacionados con las HU, con su avance. */
+  /**
+   * Paquetes Diseño y Desarrollo (únicos) relacionados con las HU, con su avance.
+   * El sprint es el de la Historia de Usuario relacionada ('' si la HU no tiene sprint).
+   */
   function paquetesDyD(registros, cfg) {
     cfg = cfg || AVANCE_DYD;
     var vistos = {}, lista = [];
@@ -661,7 +772,7 @@
         if (vistos[p.id] || !coincideCriterio(p.tipo, cfg.tipo)) return;
         vistos[p.id] = true;
         var a = avancePaquete(p, cfg);
-        lista.push({ paquete: p, avance: a.avance, accion: a.accion, orden: a.orden });
+        lista.push({ paquete: p, hu: h, sprint: h.sprint === SIN_SPRINT ? '' : h.sprint, avance: a.avance, accion: a.accion, orden: a.orden });
       });
     });
     return lista;
@@ -685,14 +796,14 @@
 
   /**
    * Avance del sprint y avance por ID a partir de los paquetes Diseño y Desarrollo
-   * relacionados con las HU. El sprint es el del paquete (sin sprint no entra al avance del sprint).
+   * relacionados con las HU. El sprint es el de la HU (las HU sin sprint no entran al avance del sprint).
    */
   function calcularSprint(registros, cfg) {
     cfg = cfg || AVANCE_DYD;
     var lista = paquetesDyD(registros, cfg);
     var grupos = {}, sinSprint = [];
     lista.forEach(function (x) {
-      var s = x.paquete.sprint;
+      var s = x.sprint;
       if (!s) { sinSprint.push(x); return; }
       (grupos[s] = grupos[s] || []).push(x);
     });
@@ -704,6 +815,7 @@
       if (!items.length) return null;
       var r = resumenPaquetes(h.id, items);
       r.hu = h;
+      r.sprint = h.sprint === SIN_SPRINT ? '' : h.sprint;
       return r;
     }).filter(Boolean);
     return { tabla: tablaAvance(cfg), paquetes: lista, porSprint: porSprint, sinSprint: resumenPaquetes('Sin sprint', sinSprint), porHU: porHU, total: resumenPaquetes('Total', lista) };
@@ -726,19 +838,19 @@
       var lista = paquetesDyD(c.registros, cfg);
       var mapa = {};
       lista.forEach(function (x) { mapa[x.paquete.id] = x; });
-      var en = lista.filter(function (x) { return x.paquete.sprint === sprint; });
+      var en = lista.filter(function (x) { return x.sprint === sprint; });
       en.forEach(function (x) { if (x.paquete.fechaFin && (!fin || x.paquete.fechaFin > fin)) fin = x.paquete.fechaFin; });
       if (anterior) {
         Object.keys(anterior).forEach(function (id) {
           var a = anterior[id], b = mapa[id];
-          if (a.paquete.sprint === sprint && b && b.paquete.sprint !== sprint) {
-            movimientos.push({ tipo: 'salio', id: id, asunto: b.paquete.asunto, de: sprint, a: b.paquete.sprint || 'Sin sprint', corte: c.corte, puntos: b.paquete.puntos, estado: b.paquete.estado, hus: b.paquete.hus });
+          if (a.sprint === sprint && b && b.sprint !== sprint) {
+            movimientos.push({ tipo: 'salio', id: id, asunto: b.paquete.asunto, de: sprint, a: b.sprint || SIN_SPRINT, corte: c.corte, puntos: b.paquete.puntos, estado: b.paquete.estado, hus: b.paquete.hus });
           }
         });
         en.forEach(function (b) {
           var a = anterior[b.paquete.id];
-          if (a && a.paquete.sprint !== sprint) {
-            movimientos.push({ tipo: 'entro', id: b.paquete.id, asunto: b.paquete.asunto, de: a.paquete.sprint || 'Sin sprint', a: sprint, corte: c.corte, puntos: b.paquete.puntos, estado: b.paquete.estado, hus: b.paquete.hus });
+          if (a && a.sprint !== sprint) {
+            movimientos.push({ tipo: 'entro', id: b.paquete.id, asunto: b.paquete.asunto, de: a.sprint || SIN_SPRINT, a: sprint, corte: c.corte, puntos: b.paquete.puntos, estado: b.paquete.estado, hus: b.paquete.hus });
           }
         });
       }
@@ -769,7 +881,7 @@
     calcularBurndown: calcularBurndown, compararSprint: compararSprint,
     AVANCE: AVANCE, tablaAvance: tablaAvance, avanceHU: avanceHU, calcularAvance: calcularAvance,
     ESTADOS: ESTADOS, EQUIVALENCIAS: EQUIVALENCIAS, FASES: FASES, TIPOS_SOLICITUD: TIPOS_SOLICITUD, KPIS: KPIS, PARAMETROS: PARAMETROS,
-    EXCLUIDO: EXCLUIDO, SIN_MAPEAR: SIN_MAPEAR, SIN_MODULO: SIN_MODULO, SIN_SPRINT: SIN_SPRINT,
+    EXCLUIDO: EXCLUIDO, SIN_MAPEAR: SIN_MAPEAR, SIN_MODULO: SIN_MODULO, SIN_SPRINT: SIN_SPRINT, SIN_CLASIFICAR: SIN_CLASIFICAR,
     parseFecha: parseFecha, parsearHoja: parsearHoja, calcular: calcular,
     evaluar: evaluar, coincideCriterio: coincideCriterio, compararHU: compararHU
   };

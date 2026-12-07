@@ -39,6 +39,19 @@ Del bloque *Relaciones* (desde la columna `Tipo de relación`) se leen los paque
 (`ID`, `Sprint`, `Tipo`, `Estado`, `Puntos de Historia`, `Fecha de finalización`…). Los de Tipo *Diseño y Desarrollo*
 alimentan la pestaña **Sprint**.
 
+### Formato con épicas (InteTrack desde diciembre 2026)
+
+Si alguna relación es de Tipo **Épica**, la app cuenta **épicas** en lugar de HU:
+
+- Cada épica agrupa las Historias de Usuario relacionadas con ella (una o varias).
+- La **cantidad** se cuenta por épica, pero el **estado** (y con él la fase y En flujo) se toma de la HU relacionada
+  **menos avanzada**. El sprint, el asignado y las fechas vienen de esa HU cuando la épica no los trae.
+- Las **horas ejecutadas** son el `Tiempo invertido` de la épica.
+- El **Tipo de Solicitud** es la `Clasificación de Épica`; si está vacía, queda *Sin clasificar*.
+- Las HU que no tienen épica se cuentan como su propia unidad ("HU sin épica"), con su Tipo de Solicitud y su Tiempo invertido.
+- La pestaña **Sprint** y el **Burndown** siguen trabajando con las HU y sus paquetes Diseño y Desarrollo.
+- Los títulos de las pestañas cambian de "HU" a "épicas", y el Detalle muestra las Historias relacionadas de cada épica con su estado.
+
 ## Reglas de cálculo (igual que las hojas Base Calculo y Datos Indicadores)
 
 - Cada HU se cuenta **una sola vez** (la base repite filas por cada relación; se toma la primera aparición del ID).
@@ -58,7 +71,7 @@ alimentan la pestaña **Sprint**.
   |---|---|---|
   | % Deuda técnica / backlog total | HU con Tipo de Solicitud = Deuda Tecnica / HU consideradas | ≤ 20% |
   | % Cumplimiento del Backlog | HU cerradas / HU consideradas, ambas sin Deuda Tecnica | ≥ 90% |
-  | Control de consumo de horas de desarrollo | Σ Trabajo total de las HU consideradas / horas contratadas (parámetro) | ≤ 100% |
+  | Control de consumo de horas de desarrollo | Σ Trabajo total de las HU consideradas (con épicas: Σ Tiempo invertido de las épicas) / horas contratadas (parámetro) | ≤ 100% |
   | Precisión backlog refinement | HU consideradas sin marca en Precisión HU / HU consideradas | ≥ 85% |
   | % Cambios de alcance post-firma | HU con Precisión HU = "Cambio de Alcance" / HU consideradas | ≤ 10% |
   | % Retrabajo por ambigüedad | HU con Precisión HU = "Retrabajo*" / HU consideradas | ≤ 8% |
@@ -89,31 +102,34 @@ Arriba se elige el **informe** (corte) que se quiere ver; todas las vistas muest
 - **Avance por estado**: avance de cada HU según su estado, con la tabla de esfuerzo del área:
   | Acción | % del esfuerzo | Avance de una HU en ese estado |
   |---|---|---|
-  | Levantamiento de requerimientos | 10 % | 0 % |
-  | Especificaciones funcionales | 15 % | 10 % |
-  | Aprobación cliente | 5 % | 25 % |
-  | Desarrollo | 45 % | 30 % |
-  | Pruebas funcionales y documentación | 25 % | 75 % |
-  | Entrega a Operaciones, Entrega cliente y cerradas (fase Cerrado) | | 100 % |
+  | Levantamiento de requerimientos | 10 % | 10 % |
+  | Especificaciones funcionales | 15 % | 25 % |
+  | Aprobación cliente | 5 % | 30 % |
+  | Desarrollo | 45 % | 75 % |
+  | Pruebas funcionales y documentación | 15 % | 90 % |
+  | Despliegue: Entrega a Operaciones, Entrega cliente y resto de la fase Cerrado (CIERRE, Cierre…) | 10 % | 100 % |
   | Estados no mencionados (Backlog, Aprobacion PO, Revisión (IDS)…) | | 0 % |
 
-  Cada HU suma el esfuerzo de las acciones anteriores a su estado. Muestra el avance promedio, la distribución por
+  Cada HU suma el % de la acción en la que está más el de las acciones anteriores. Con épicas, el avance de una épica es
+  el promedio del avance de sus HU. Muestra el avance promedio, la distribución por
   tramos, el avance por estado (con su aporte al promedio), el avance promedio por cliente, sprint, módulo o
   asignado, y la lista de HU sin terminar. La tabla de acciones, sus % y estados, y la opción de sumar también la
-  acción del estado actual se editan en Configuración. El Detalle de HU muestra el avance de cada HU y el
+  acción del estado actual y los estados con porcentaje fijo se editan en Configuración. El Detalle de HU muestra el avance de cada HU y el
   Comparativo de informes compara el avance promedio entre cortes.
 - **Sprint**: se calcula con los paquetes *Diseño y Desarrollo* relacionados con las HU (bloque Relaciones). Solo cuentan
   Desarrollo (45 %) y Pruebas funcionales (25 %), escalados a 100 %: un paquete *En desarrollo* lleva 0 %, uno en
   *Pruebas funcionales y Documentación* 64 % (45 de 70), los terminados (Despliegue, Entrega…, Cierre…, Garantía…) 100 % y
   los demás estados 0 %. Todo se edita en Configuración.
-  - **Avance del sprint**: promedio del avance de los paquetes de cada sprint, según el Sprint del paquete (los paquetes sin
-    sprint se informan aparte y no entran), con paquetes terminados, en pruebas, sin avance y puntos terminados.
+  - **Avance del sprint**: promedio del avance de los paquetes de cada sprint. El sprint es el de la **Historia de Usuario**
+    a la que se relaciona el paquete (los paquetes de HU sin sprint se informan aparte y no entran), con paquetes
+    terminados, en pruebas, sin avance y puntos terminados.
   - **Burndown**: puntos de historia pendientes (paquetes no terminados) del sprint elegido en cada Excel cargado como
     Sprint, ordenados por fecha de corte, frente a una línea ideal que llega a 0 en la fecha de finalización más tardía
-    de los paquetes del sprint. Lista los **ID que pasaron de un sprint a otro** entre cortes (salieron o entraron).
+    de los paquetes del sprint. Lista los **ID que pasaron de un sprint a otro** entre cortes (salieron o entraron) porque
+    cambió el sprint de su HU.
     Si los paquetes no tienen puntos, se cuentan paquetes.
-  - **Avance por ID**: avance de cada HU como el promedio de sus paquetes Diseño y Desarrollo, con el estado, sprint y
-    avance de cada paquete; se puede buscar y ver solo las HU sin terminar.
+  - **Avance por ID**: gráfica de barras con el avance de cada HU del sprint elegido, como el promedio de sus paquetes
+    Diseño y Desarrollo (el detalle de cada paquete aparece al pasar el cursor); se puede buscar y ver solo las HU sin terminar.
 - **Comparativo de informes**: elige un informe base y otro para comparar, y muestra:
   - los 11 indicadores de cada corte, la variación en puntos (verde si mejora frente a la meta, rojo si empeora)
     y el cambio de estado;
@@ -126,7 +142,8 @@ Arriba se elige el **informe** (corte) que se quiere ver; todas las vistas muest
   abrir un archivo, **eliminar** uno, varios (con las casillas y *Eliminar seleccionados*) o todos, y
   **exportar o importar el histórico** (archivo JSON) para llevarlo a otro equipo o respaldarlo. Eliminar pide
   confirmación y no modifica el Excel original. También se llega con *Administrar archivos* en el encabezado.
-- **Seguimiento HU abiertas**: HU abiertas por Cliente, Sprint, Módulo y Asignado a, cruzadas por Tipo de Solicitud.
+- **HU abiertas**: gráficas de HU abiertas por Cliente, Sprint, Módulo y Asignado a, cruzadas por Tipo de Solicitud; cada
+  barra muestra la cantidad y su % sobre el total de HU abiertas.
 - **Detalle HU**: listado con búsqueda, filtros, orden por columna y exportación a CSV.
 - **Ficha de indicadores**: definición, fórmula, frecuencia, meta, responsable y resultado actual.
 

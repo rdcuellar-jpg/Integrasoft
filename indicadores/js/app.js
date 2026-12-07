@@ -26,11 +26,66 @@
       parametros: leer('parametros', {}),
       estados: leer('estados', null) || I.ESTADOS.slice(),
       equivalencias: leer('equivalencias', null) || I.EQUIVALENCIAS.slice(),
-      avance: leer('avance', null) || JSON.parse(JSON.stringify(I.AVANCE)),
+      avance: avanceGuardado(),
       dyd: leer('dyd', null) || JSON.parse(JSON.stringify(I.AVANCE_DYD))
     },
     sprint: leer('sprint', null)
   };
+
+  // La tabla de avance guardada antes de la versión 2 (sin estados fijos) se reemplaza por la actual
+  function avanceGuardado() {
+    var av = leer('avance', null);
+    return av && av.version === I.AVANCE.version ? av : JSON.parse(JSON.stringify(I.AVANCE));
+  }
+
+  // Con el formato de épicas la unidad de conteo son las épicas, no las HU
+  function modoEpicas() { return !!(estado.columnas && estado.columnas.epicas); }
+  function U() { return modoEpicas() ? 'épicas' : 'HU'; }
+  function Uc() { return modoEpicas() ? 'Épicas' : 'HU'; }
+  /** Cambia "HU" por "épicas" en un texto cuando el archivo trae épicas. */
+  function uT(s) {
+    if (!modoEpicas() || !s || s.indexOf('HU') === -1) return s;
+    return s.replace(/Precisión HU/g, '\u0001').replace(/Historias? de Usuario/g, function (m) { return m.replace('Usuario', '\u0002'); })
+      .replace(/(Cada|cada|Una|una|Ninguna|ninguna) HU\b/g, function (m, a) { return a + ' épica'; })
+      .replace(/(^|[^A-Za-zÁ-úñÑ])HU\b/g, function (m, p, off) { return p + (off + p.length === 0 || /\n/.test(s.slice(0, off + p.length)) && s.slice(0, off + p.length).trim() === '' ? 'Épicas' : 'épicas'); })
+      .replace(/\u0001/g, 'Precisión HU').replace(/\u0002/g, 'Usuario');
+  }
+  // Textos fijos de las pestañas que cuentan por unidad (no Sprint ni Configuración, que hablan de HU)
+  var ORIGINAL = new WeakMap();
+  var ZONAS_UNIDAD = ['[role="tablist"]', '[data-panel="dashboard"]', '[data-panel="seguimiento"]', '[data-panel="detalle"]', '[data-panel="avance"]', '[data-panel="comparativo"]', '#fuente-info'];
+  function aplicarUnidad() {
+    ZONAS_UNIDAD.forEach(function (sel) {
+      $$(sel).forEach(function (raiz) {
+        var w = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT, {
+          acceptNode: function (n) { return n.parentNode.closest('tbody, select, option, script') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT; }
+        });
+        var n;
+        while ((n = w.nextNode())) {
+          if (!ORIGINAL.has(n)) ORIGINAL.set(n, n.nodeValue);
+          var t = uT(ORIGINAL.get(n));
+          if (n.nodeValue !== t) n.nodeValue = t;
+        }
+        $$('[aria-label], [title], [placeholder]', raiz).forEach(function (el) {
+          if (el.closest('tbody')) return;
+          ['aria-label', 'title', 'placeholder'].forEach(function (a) {
+            if (!el.hasAttribute(a)) return;
+            var k = 'data-orig-' + a;
+            if (!el.hasAttribute(k)) el.setAttribute(k, el.getAttribute(a));
+            el.setAttribute(a, uT(el.getAttribute(k)));
+          });
+        });
+      });
+    });
+  }
+
+  // HU de una lista de unidades (épicas o HU), sin repetir
+  function husDe(lista) {
+    var vistos = {}, res = [];
+    lista.forEach(function (u) {
+      (u.hus || [u]).forEach(function (h) { if (!vistos[h.id]) { vistos[h.id] = true; res.push(h); } });
+    });
+    return res;
+  }
 
   // ---------- utilidades ----------
   function leer(k, def) {
@@ -46,7 +101,7 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
-  var fmtNum = new Intl.NumberFormat('es-CO');
+  var fmtNum = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 1 });
   function pct(v, dec) {
     if (v === null || v === undefined) return 'N/D';
     return (v * 100).toLocaleString('es-CO', { minimumFractionDigits: dec === undefined ? 1 : dec, maximumFractionDigits: dec === undefined ? 1 : dec }) + '%';
@@ -130,6 +185,7 @@
     estado.fuente = fuente;
     estado.cargado = cuando;
     estado.registros = p.registros;
+    estado.hus = p.hus;
     estado.filasLeidas = p.filasLeidas;
     estado.columnas = p.columnas;
     if (!estado.historicoPersistente) guardar('datos', { matriz: matriz, fuente: fuente, cargado: cuando.toISOString() });
@@ -147,7 +203,9 @@
     estado.cache = {};
     estado.versionConfig++;
     if (!estado.matriz) return;
-    estado.registros = I.parsearHoja(estado.matriz, opcionesParseo()).registros;
+    var p = I.parsearHoja(estado.matriz, opcionesParseo());
+    estado.registros = p.registros;
+    estado.hus = p.hus;
     construirFiltros();
     actualizar();
   }
@@ -291,7 +349,7 @@
     estado.avance = I.calcularAvance(filtrados, estado.config.avance);
     estado.registros.forEach(function (h) { h.avance = null; });
     estado.avance.lista.forEach(function (x) { x.hu.avance = x.avance; });
-    estado.sprintRes = I.calcularSprint(filtrados, estado.config.dyd);
+    estado.sprintRes = I.calcularSprint(husDe(filtrados), estado.config.dyd);
     renderFuente();
     renderResumen();
     renderKpis();
@@ -304,11 +362,13 @@
     renderAvance();
     renderSprint();
     renderComparativo();
+    aplicarUnidad();
   }
 
   // ---------- avance por estado ----------
   function claseAccion(orden) {
-    return orden === 99 ? 'acc-ok' : orden >= 0 ? 'acc-' + (orden % 5 + 1) : 'acc-0';
+    var ultima = estado.avance && estado.avance.tabla ? estado.avance.tabla.filas.length - 1 : -2;
+    return orden === 99 || orden === ultima ? 'acc-ok' : orden >= 0 ? 'acc-' + (orden % 5 + 1) : 'acc-0';
   }
   function barraAvance(v) {
     var p = Math.max(0, Math.min(1, v || 0)) * 100;
@@ -322,10 +382,13 @@
       ? 'Las HU consideradas llevan ' + pct(a.promedio) + ' de avance promedio'
       : 'No hay HU consideradas para calcular el avance';
     var accionActual = estado.config.avance.incluirActual;
+    var fijos = a.tabla.fijos.length ? ' ' + a.tabla.fijos.map(function (f) { return f[0] + ' cuenta ' + pct(f[1], 0); }).join('; ') + '.' : '';
     $('#av-detalle').textContent = a.n
-      ? fmtNum.format(a.ejecutadas) + ' HU están ejecutadas (Entrega a Operaciones, Entrega cliente o cerradas), ' +
+      ? fmtNum.format(a.ejecutadas) + ' HU están ejecutadas al 100%, ' +
         fmtNum.format(a.enCurso) + ' van en curso y ' + fmtNum.format(a.sinAvance) + ' no tienen avance. ' +
-        (accionActual ? 'Cada HU suma la acción de su estado y las anteriores.' : 'Cada HU suma solo las acciones que ya terminó, antes de su estado actual.')
+        (accionActual ? 'Cada Historia de Usuario suma la acción de su estado y las anteriores.' : 'Cada Historia de Usuario suma solo las acciones que ya terminó, antes de su estado actual.') +
+        (modoEpicas() ? ' El estado y el avance se toman de las Historias de Usuario relacionadas: cada épica promedia el avance de sus Historias de Usuario.' : '') +
+        fijos
       : '';
     $('#av-cifras').innerHTML = [
       ['Avance promedio', pct(a.promedio)], ['HU ejecutadas', fmtNum.format(a.ejecutadas)],
@@ -337,10 +400,12 @@
     a.porEstado.forEach(function (e) { cuenta[e.orden] = (cuenta[e.orden] || 0) + e.n; });
     var filas = a.tabla.filas.map(function (f) {
       return '<tr><td><span class="acc ' + claseAccion(f.orden) + '">' + esc(f.accion) + '</span></td><td class="num">' + pct(f.esfuerzo, 0) +
-        '</td><td class="num">' + pct(f.avance, 0) + '</td><td>' + esc(f.estados.join(', ')) + '</td><td class="num">' + fmtNum.format(cuenta[f.orden] || 0) + '</td></tr>';
+        '</td><td class="num">' + pct(f.avance, 0) + '</td><td>' + esc(f.estados.join(', ') + (f.orden === a.tabla.filas.length - 1 ? ' y el resto de la fase Cerrado (CIERRE, Cierre…)' : '')) + '</td><td class="num">' + fmtNum.format(cuenta[f.orden] || 0) + '</td></tr>';
     });
     filas.push('<tr class="total"><td>Total</td><td class="num">' + pct(a.tabla.total, 0) + '</td><td></td><td></td><td></td></tr>');
-    filas.push('<tr><td><span class="acc acc-ok">Ejecutadas</span></td><td class="num"></td><td class="num">100%</td><td>Fase Cerrado: Entrega a Operaciones, Entrega cliente, CIERRE, Cierre…</td><td class="num">' + fmtNum.format(a.ejecutadas) + '</td></tr>');
+    a.tabla.fijos.forEach(function (f) {
+      filas.push('<tr><td><span class="acc acc-5">' + esc(f[0]) + '</span></td><td class="num"></td><td class="num">' + pct(f[1], 0) + '</td><td>' + esc(f[0]) + ' (porcentaje fijo)</td><td class="num">' + fmtNum.format(a.porEstado.filter(function (e) { return e.orden === 98 && e.accion === f[0]; }).reduce(function (s, e) { return s + e.n; }, 0)) + '</td></tr>');
+    });
     filas.push('<tr><td><span class="acc acc-0">Otros estados</span></td><td class="num"></td><td class="num">0%</td><td>Backlog, Aprobacion PO, Revisión (IDS)…</td><td class="num">' + fmtNum.format(cuenta[-1] || 0) + '</td></tr>');
     var aviso = Math.abs(a.tabla.total - 1) > 0.0001 ? '<p class="alerta">Los porcentajes de esfuerzo suman ' + pct(a.tabla.total, 0) + '; deberían sumar 100%. Ajústalos en Configuración.</p>' : '';
     $('#t-av-esfuerzo-tabla').innerHTML = '<thead><tr><th>Acción</th><th class="num">% del esfuerzo</th><th class="num">Avance en este estado</th><th>Estados del ERP</th><th class="num">HU</th></tr></thead><tbody>' + filas.join('') + '</tbody>';
@@ -357,12 +422,11 @@
     }).join('') + '</div>';
 
     // Por estado
-    $('#t-av-estado-tabla').innerHTML = '<thead><tr><th>Estado</th><th>Acción</th><th>Avance</th><th class="num">HU</th><th class="num">Aporte al promedio</th></tr></thead><tbody>' +
+    $('#t-av-estado-tabla').innerHTML = '<thead><tr><th>Estado</th><th>Avance</th><th class="num">HU</th><th class="num">Aporte al promedio</th></tr></thead><tbody>' +
       a.porEstado.map(function (e) {
         var orig = Object.keys(e.originales).map(function (k) { return k + ' (' + e.originales[k] + ')'; });
-        return '<tr><td>' + esc(e.estado) + (orig.length ? '<small class="estado-erp">Incluye ' + esc(orig.join(', ')) + '</small>' : '') + '</td><td><span class="acc ' + claseAccion(e.orden) + '">' + esc(e.accion) +
-          '</span></td><td class="av-celda">' + barraAvance(e.avance) + '<b>' + pct(e.avance, 0) + '</b></td><td class="num">' + fmtNum.format(e.n) + '</td><td class="num">' + fmtPp.format(e.aporte * 100) + ' pp</td></tr>';
-      }).join('') + '<tr class="total"><td colspan="3">Avance promedio</td><td class="num">' + fmtNum.format(a.n) + '</td><td class="num">' + pct(a.promedio) + '</td></tr></tbody>';
+        return '<tr><td>' + esc(e.estado) + (orig.length ? '<small class="estado-erp">Incluye ' + esc(orig.join(', ')) + '</small>' : '') + '</td><td class="av-celda">' + barraAvance(e.avance) + '<b>' + pct(e.avance, 0) + '</b></td><td class="num">' + fmtNum.format(e.n) + '</td><td class="num">' + fmtPp.format(e.aporte * 100) + ' pp</td></tr>';
+      }).join('') + '<tr class="total"><td colspan="2">Avance promedio</td><td class="num">' + fmtNum.format(a.n) + '</td><td class="num">' + pct(a.promedio) + '</td></tr></tbody>';
 
     // Por grupo
     var g = ['porCliente', 'porSprint', 'porModulo', 'porAsignado'].indexOf(estado.avGrupo) === -1 ? 'porCliente' : estado.avGrupo;
@@ -399,11 +463,11 @@
 
     // Sprints disponibles: los del corte actual y los de los cortes cargados como Sprint
     var cortesSprint = estado.informes.filter(function (i) { return i.tipo === 'sprint'; }).map(function (inf) {
-      return { inf: inf, corte: inf.corte, registros: registrosDeInforme(inf) };
+      return { inf: inf, corte: inf.corte, registros: husDe(registrosDeInforme(inf)) };
     });
     var nombres = {};
     sp.porSprint.forEach(function (x) { nombres[x.nombre] = true; });
-    cortesSprint.forEach(function (c) { I.paquetesDyD(c.registros, cfg).forEach(function (x) { if (x.paquete.sprint) nombres[x.paquete.sprint] = true; }); });
+    cortesSprint.forEach(function (c) { I.paquetesDyD(c.registros, cfg).forEach(function (x) { if (x.sprint) nombres[x.sprint] = true; }); });
     var lista = Object.keys(nombres).sort(function (a, b) { return I.compararSprint(b, a); });
     // Por defecto: el sprint con más paquetes sin terminar; si todos terminaron, el de fecha de fin más reciente
     var porDefecto = sp.porSprint.slice().sort(function (a, b) {
@@ -418,10 +482,10 @@
     var s = sp.porSprint.find(function (x) { return x.nombre === actual; }) || null;
     var total = sp.tabla.total || 1;
     var regla = sp.tabla.filas.map(function (f) { return f.estados.join(' / ') + ' ' + pct(f.avance / total, 0); });
-    $('#sp-regla').textContent = 'Paquetes ' + cfg.tipo + ' relacionados con las HU, según el Sprint del paquete. Avance de cada paquete: ' +
+    $('#sp-regla').textContent = 'Paquetes ' + cfg.tipo + ' relacionados con las HU, agrupados por el Sprint de la Historia de Usuario. Avance de cada paquete: ' +
       regla.join(', ') + ', terminados (' + (cfg.terminados || []).join(', ') + ') 100% y otros estados 0%.';
     var sinSprint = sp.sinSprint.n
-      ? ' ' + fmtNum.format(sp.sinSprint.n) + ' paquetes ' + cfg.tipo + ' no tienen sprint y no entran en el avance del sprint.' : '';
+      ? ' ' + fmtNum.format(sp.sinSprint.n) + ' paquetes ' + cfg.tipo + ' son de HU sin sprint y no entran en el avance del sprint.' : '';
     if (s) {
       $('#sp-titular').textContent = 'Avance del sprint: ' + pct(s.avance);
       $('#sp-detalle').textContent = fmtNum.format(s.terminados) + ' de ' + fmtNum.format(s.n) + ' paquetes ' + cfg.tipo + ' del ' + actual +
@@ -444,9 +508,10 @@
         '</td><td>' + esc(x.fin ? fecha(x.fin) : '') + '</td><td class="av-celda">' + barraAvance(x.avance) + '<b>' + pct(x.avance) + '</b></td></tr>';
     };
     $('#t-sp-sprints-tabla').innerHTML = '<thead><tr><th>Sprint</th><th class="num">Paquetes</th><th class="num">Sin avance</th><th class="num">En pruebas</th><th class="num">Terminados</th><th class="num">Puntos terminados</th><th>Fin</th><th>Avance</th></tr></thead><tbody>' +
-      (sp.porSprint.length ? sp.porSprint.map(function (x) { return filaSprint(x, x.nombre === actual ? 'actual' : ''); }).join('') : '<tr><td colspan="8">Ningún paquete ' + esc(cfg.tipo) + ' tiene sprint en este corte.</td></tr>') +
+      (sp.porSprint.length ? sp.porSprint.map(function (x) { return filaSprint(x, x.nombre === actual ? 'actual' : ''); }).join('') : '<tr><td colspan="8">Ninguna HU con paquetes ' + esc(cfg.tipo) + ' tiene sprint en este corte.</td></tr>') +
       (sp.sinSprint.n ? filaSprint(sp.sinSprint, 'sep') : '') + '</tbody>';
 
+    estado.sprintActual = actual;
     renderBurndown(cortesSprint, actual);
     renderSprintId();
   }
@@ -520,23 +585,58 @@
   function renderSprintId() {
     var sp = estado.sprintRes;
     if (!sp) return;
-    var tipo = estado.config.dyd.tipo;
+    var tipo = estado.config.dyd.tipo, sprint = estado.sprintActual;
     var q = ($('#sp-buscar').value || '').trim().toLowerCase();
     var solo = $('#sp-solo-pendientes').checked;
-    var filas = sp.porHU.filter(function (x) { return !solo || x.avance < 1; }).filter(function (x) {
+    // Mismo sprint elegido arriba (el de la Historia de Usuario)
+    var delSprint = sp.porHU.filter(function (x) { return !sprint || x.sprint === sprint; });
+    var filas = delSprint.filter(function (x) { return !solo || x.avance < 1; }).filter(function (x) {
       return !q || [x.hu.id, x.hu.asunto, x.hu.cliente, x.hu.estado].concat(x.items.map(function (i) { return i.paquete.id + ' ' + i.paquete.asunto; })).join(' ').toLowerCase().indexOf(q) !== -1;
     }).sort(function (a, b) { return a.avance - b.avance || Number(a.hu.id) - Number(b.hu.id); });
-    var pendientes = sp.porHU.filter(function (x) { return x.avance < 1; }).length;
-    $('#sp-id-nota').textContent = fmtNum.format(sp.porHU.length) + ' HU tienen paquetes ' + tipo + ' relacionados (' + fmtNum.format(pendientes) +
-      ' sin terminar). El avance de cada HU es el promedio de sus paquetes; solo cuentan Desarrollo y Pruebas funcionales.';
-    $('#t-sp-id-tabla').innerHTML = '<thead><tr><th class="num">ID</th><th>Asunto</th><th>Cliente</th><th>Estado de la HU</th><th>Paquetes ' + esc(tipo) + '</th><th>Avance</th></tr></thead><tbody>' +
-      (filas.length ? filas.map(function (x) {
-        return '<tr><td class="num">' + esc(x.hu.id) + '</td><td class="asunto">' + esc(x.hu.asunto) + '</td><td>' + esc(x.hu.cliente) + '</td><td>' + esc(x.hu.estado) +
-          '</td><td><ul class="sp-paquetes">' + x.items.map(function (i) {
-            return '<li><b>' + esc(i.paquete.id) + '</b> ' + esc(i.paquete.estado || 'Sin estado') + (i.paquete.sprint ? ' · ' + esc(i.paquete.sprint) : '') +
-              ' · <span' + (i.avance >= 1 ? ' class="sp-ok"' : '') + '>' + pct(i.avance, 0) + '</span></li>';
-          }).join('') + '</ul></td><td class="av-celda">' + barraAvance(x.avance) + '<b>' + pct(x.avance, 0) + '</b></td></tr>';
-      }).join('') : '<tr><td colspan="6">' + (sp.porHU.length ? 'Ninguna HU coincide con la búsqueda.' : 'No hay HU con paquetes ' + esc(tipo) + ' relacionados en este corte.') + '</td></tr>') + '</tbody>';
+    var pendientes = delSprint.filter(function (x) { return x.avance < 1; }).length;
+    $('#sp-id-nota').textContent = fmtNum.format(delSprint.length) + ' HU ' + (sprint ? 'del ' + sprint + ' ' : '') + 'tienen paquetes ' + tipo + ' relacionados (' +
+      fmtNum.format(pendientes) + ' sin terminar)' + (filas.length !== delSprint.length ? '; se muestran ' + fmtNum.format(filas.length) : '') +
+      '. El avance de cada HU es el promedio de sus paquetes; solo cuentan Desarrollo y Pruebas funcionales.';
+    var lienzo = $('#sp-id-lienzo');
+    lienzo.hidden = !filas.length;
+    if (!filas.length) {
+      $('#sp-id-nota').textContent += ' ' + (delSprint.length ? 'Ninguna HU coincide con el filtro.' : 'No hay HU con paquetes ' + tipo + ' relacionados en este sprint.');
+      if (estado.graficos['g-sp-id']) { estado.graficos['g-sp-id'].destroy(); delete estado.graficos['g-sp-id']; }
+      return;
+    }
+    if (typeof Chart === 'undefined') return;
+    configurarChart();
+    var c = colores(), navy = cssVar('--navy'), coral = cssVar('--coral');
+    lienzo.style.height = Math.max(160, filas.length * 30 + 50) + 'px';
+    var corto = function (t) { t = String(t); return t.length > 42 ? t.slice(0, 41) + '…' : t; };
+    grafico('g-sp-id', {
+      type: 'bar',
+      data: {
+        labels: filas.map(function (x) { return x.hu.id + ' · ' + corto(x.hu.asunto); }),
+        datasets: [barra(c, filas.map(function (x) { return x.avance >= 1 ? navy : x.avance > 0 ? cssVar('--fase-2') : coral; }), {
+          label: 'Avance', data: filas.map(function (x) { return +(x.avance * 100).toFixed(1); }), borderRadius: 1, maxBarThickness: 18, minBarLength: 4
+        })]
+      },
+      options: {
+        indexAxis: 'y', layout: { padding: { right: 56 } },
+        scales: {
+          x: { beginAtZero: true, max: 100, grid: { color: c.grid }, border: { display: false }, ticks: { callback: function (v) { return v + '%'; } } },
+          y: { grid: { display: false }, border: { color: c.grid }, ticks: { autoSkip: false, callback: etiquetaCorta } }
+        },
+        plugins: {
+          legend: { display: false },
+          etiquetasTotales: { activo: true, mostrarCero: true, formato: function (v) { return fmtNum.format(v) + '%'; } },
+          tooltip: { callbacks: {
+            title: function (its) { var x = filas[its[0].dataIndex]; return 'HU ' + x.hu.id + ' · ' + x.hu.cliente; },
+            label: function (it) { return ' Avance: ' + pct(filas[it.dataIndex].avance, 0); },
+            afterLabel: function (it) {
+              return filas[it.dataIndex].items.map(function (i) { return i.paquete.id + ' ' + (i.paquete.estado || 'Sin estado') + ': ' + pct(i.avance, 0); });
+            }
+          } }
+        }
+      },
+      plugins: [etiquetasTotales]
+    });
   }
 
   function renderFuente() {
@@ -544,7 +644,10 @@
     var filtros = Object.keys(estado.filtros).filter(function (k) { return estado.filtros[k]; }).length;
     $('#fuente-info').innerHTML = 'Corte cargado desde <strong>' + esc(estado.fuente) + '</strong>' +
       (estado.cargado ? ' el ' + esc(estado.cargado.toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' })) : '') +
-      ', con ' + fmtNum.format(estado.filasLeidas) + ' filas y ' + fmtNum.format(estado.registros.length) + ' HU únicas.' +
+      ', con ' + fmtNum.format(estado.filasLeidas) + ' filas y ' + fmtNum.format(estado.registros.length) + ' HU únicas' +
+      (modoEpicas() ? ' (' + fmtNum.format(estado.registros.filter(function (u) { return u.esEpica; }).length) + ' épicas y ' +
+        fmtNum.format(estado.registros.filter(function (u) { return !u.esEpica; }).length) + ' Historias de Usuario sin épica, que se cuentan solas). Se relacionan ' +
+        fmtNum.format((estado.hus || []).length) + ' Historias de Usuario.' : '.') +
       (filtros ? ' Las cifras reflejan los filtros aplicados.' : '');
     $('#filtros-activos').textContent = filtros ? String(filtros) : '';
     var no = Object.keys(r.estadosNoListados);
@@ -825,6 +928,13 @@
   function colorFase(c) {
     return { 'Análisis': cssVar('--fase-1'), 'Desarrollo': cssVar('--fase-2'), 'Pruebas': cssVar('--fase-3'), 'Cerrado': cssVar('--fase-4') };
   }
+  // Color de un tipo: los estándar conservan su color; con la Clasificación de Épica cada tipo toma uno distinto por posición
+  function colorDeTipo(c, t, i) {
+    var tipos = estado.resultado && estado.resultado.tipos || I.TIPOS_SOLICITUD;
+    if (t === I.SIN_CLASIFICAR) return c.muted;
+    if (tipos.join() === I.TIPOS_SOLICITUD.join()) return colorTipo(c)[t] || c.s[i % c.s.length];
+    return c.s[i % c.s.length];
+  }
   function colorTipo(c) {
     return { 'Desarrollo Contratado': c.s[0], 'Mejora Funcional': c.s[1], 'Deuda Tecnica': c.s[2], 'Garantía': c.s[6], 'Sin clasificar': c.muted };
   }
@@ -881,7 +991,7 @@
           var pos = horizontal ? el.x : el.y;
           if (extremo === null || (horizontal ? pos > extremo.x : pos < extremo.y)) extremo = el;
         });
-        if (!total || !extremo) continue;
+        if ((!total && !opts.mostrarCero) || !extremo) continue;
         var txt = opts.formato ? opts.formato(total, i) : String(total);
         if (horizontal) { ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(txt, extremo.x + 6, extremo.y); }
         else { ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.fillText(txt, extremo.x, extremo.y - 4); }
@@ -916,8 +1026,8 @@
       data: {
         labels: r.mensual.map(function (m) { return r.anio ? MESES[+m.mes.split('-')[1] - 1] : nombreMes(m.mes); }),
         datasets: [
-          barra(c, cf['Cerrado'], { label: 'HU cerradas', data: r.mensual.map(function (m) { return m.cerradas; }) }),
-          barra(c, cf['Análisis'], { label: 'HU abiertas con fin planificado', data: r.mensual.map(function (m) { return m.abiertas; }) })
+          barra(c, cf['Cerrado'], { label: uT('HU cerradas'), data: r.mensual.map(function (m) { return m.cerradas; }) }),
+          barra(c, cf['Análisis'], { label: uT('HU abiertas con fin planificado'), data: r.mensual.map(function (m) { return m.abiertas; }) })
         ]
       },
       options: {
@@ -926,7 +1036,7 @@
         plugins: { legend: { position: 'top', align: 'start' } }
       }
     });
-    $('#nota-mensual').textContent = r.sinFecha.cerradas + ' HU cerradas y ' + r.sinFecha.abiertas +
+    $('#nota-mensual').textContent = r.sinFecha.cerradas + uT(' HU cerradas y ') + r.sinFecha.abiertas +
       ' abiertas no tienen fecha de finalización' + (r.anio ? ' en ' + r.anio : '') + ', por eso no aparecen en el gráfico.';
     var anios = r.anios.slice();
     if (r.anio && anios.indexOf(r.anio) === -1) anios.push(r.anio);
@@ -947,13 +1057,13 @@
       document.getElementById(id).parentNode.style.height = Math.max(200, filas.length * 30 + 50) + 'px';
       grafico(id, {
         type: 'bar',
-        data: { labels: filas.map(function (f) { return f.nombre; }), datasets: [barra(c, navy, { label: 'HU', data: filas.map(function (f) { return f.n; }), borderRadius: 1, maxBarThickness: 16 })] },
+        data: { labels: filas.map(function (f) { return f.nombre; }), datasets: [barra(c, navy, { label: Uc(), data: filas.map(function (f) { return f.n; }), borderRadius: 1, maxBarThickness: 16 })] },
         options: {
           indexAxis: 'y', scales: sinGrid(true), layout: { padding: { right: 64 } },
           plugins: {
             legend: { display: false },
             etiquetasTotales: { activo: true, formato: function (v, i) { return extraTooltip ? extraTooltip(v, i) : String(v); } },
-            tooltip: { callbacks: { label: function (it) { return ' ' + it.raw + ' HU'; } } }
+            tooltip: { callbacks: { label: function (it) { return ' ' + it.raw + uT(' HU'); } } }
           }
         },
         plugins: [etiquetasTotales]
@@ -966,13 +1076,13 @@
 
     grafico('g-fase', {
       type: 'bar',
-      data: { labels: r.porFase.map(function (f) { return f.fase; }), datasets: [barra(c, navy, { label: 'HU', data: r.porFase.map(function (f) { return f.n; }), borderRadius: 1, maxBarThickness: 56, categoryPercentage: 0.8 })] },
+      data: { labels: r.porFase.map(function (f) { return f.fase; }), datasets: [barra(c, navy, { label: Uc(), data: r.porFase.map(function (f) { return f.n; }), borderRadius: 1, maxBarThickness: 56, categoryPercentage: 0.8 })] },
       options: {
         scales: sinGrid(false), layout: { padding: { top: 22 } },
         plugins: {
           legend: { display: false },
           etiquetasTotales: { activo: true },
-          tooltip: { callbacks: { label: function (it) { return ' ' + it.raw + ' HU (' + pct(r.porFase[it.dataIndex].pct) + ')'; } } }
+          tooltip: { callbacks: { label: function (it) { return ' ' + it.raw + uT(' HU (') + pct(r.porFase[it.dataIndex].pct) + ')'; } } }
         }
       },
       plugins: [etiquetasTotales]
@@ -990,7 +1100,7 @@
             base.forEach(function (l, i) { l.text = (i ? 'Cerradas ' : 'Abiertas ') + pct(flujo[i].pct) + ' (' + flujo[i].n + ')'; });
             return base;
           } } },
-          tooltip: { callbacks: { label: function (it) { return ' ' + it.label + ': ' + it.raw + ' HU (' + pct(flujo[it.dataIndex].pct) + ')'; } } }
+          tooltip: { callbacks: { label: function (it) { return ' ' + it.label + ': ' + it.raw + uT(' HU (') + pct(flujo[it.dataIndex].pct) + ')'; } } }
         }
       }
     });
@@ -999,11 +1109,11 @@
     document.getElementById('g-modulo').parentNode.style.height = '300px';
     grafico('g-modulo', {
       type: 'bar',
-      data: { labels: modulos.map(function (f) { return f.nombre; }), datasets: [barra(c, navy, { label: 'HU abiertas', data: modulos.map(function (f) { return f.n; }), borderRadius: 1, maxBarThickness: 18 })] },
+      data: { labels: modulos.map(function (f) { return f.nombre; }), datasets: [barra(c, navy, { label: uT('HU abiertas'), data: modulos.map(function (f) { return f.n; }), borderRadius: 1, maxBarThickness: 18 })] },
       options: {
         scales: Object.assign(sinGrid(false), { x: { grid: { display: false }, border: { color: c.grid }, ticks: { maxRotation: 45, minRotation: 45, autoSkip: false, callback: etiquetaCorta } } }),
         layout: { padding: { top: 18 } },
-        plugins: { legend: { display: false }, etiquetasTotales: { activo: true }, tooltip: { callbacks: { label: function (it) { return ' ' + it.raw + ' HU abiertas'; } } } }
+        plugins: { legend: { display: false }, etiquetasTotales: { activo: true }, tooltip: { callbacks: { label: function (it) { return ' ' + it.raw + uT(' HU abiertas'); } } } }
       },
       plugins: [etiquetasTotales]
     });
@@ -1012,21 +1122,7 @@
     barrasH('g-cliente', clientes);
   }
 
-  function tablaCruzada(id, filas, totalAbiertas, etiqueta) {
-    var tipos = I.TIPOS_SOLICITUD;
-    var tot = { total: 0 }; tipos.forEach(function (t) { tot[t] = 0; });
-    filas.forEach(function (f) { tipos.forEach(function (t) { tot[t] += f[t]; }); tot.total += f.total; });
-    $(id).innerHTML = '<thead><tr><th>' + esc(etiqueta) + '</th>' + tipos.map(function (t) { return '<th class="num">' + esc(t) + '</th>'; }).join('') +
-      '<th class="num">Total</th><th class="num">% del total</th></tr></thead><tbody>' +
-      (filas.length ? filas.map(function (f) {
-        return '<tr><td>' + esc(f.nombre || '(vacío)') + '</td>' + tipos.map(function (t) { return '<td class="num">' + f[t] + '</td>'; }).join('') +
-          '<td class="num"><strong>' + f.total + '</strong></td><td class="num">' + pct(f.pct) + '</td></tr>';
-      }).join('') : '<tr><td colspan="' + (tipos.length + 3) + '">Sin HU abiertas para los filtros seleccionados.</td></tr>') +
-      '<tr class="total"><td>Total</td>' + tipos.map(function (t) { return '<td class="num">' + tot[t] + '</td>'; }).join('') +
-      '<td class="num">' + tot.total + '</td><td class="num">' + pct(totalAbiertas ? tot.total / totalAbiertas : 0) + '</td></tr></tbody>';
-  }
-
-  function graficoApilado(id, filas) {
+  function graficoApilado(id, filas, totalAbiertas) {
     var c = colores(), ct = colorTipo(c);
     var el = document.getElementById(id).parentNode;
     el.style.height = Math.max(200, filas.length * 34 + 70) + 'px';
@@ -1034,8 +1130,8 @@
       type: 'bar',
       data: {
         labels: filas.map(function (f) { return f.nombre || '(vacío)'; }),
-        datasets: I.TIPOS_SOLICITUD.map(function (t, i) {
-          return barra(c, ct[t], {
+        datasets: (estado.resultado.tipos || I.TIPOS_SOLICITUD).map(function (t, i) {
+          return barra(c, colorDeTipo(c, t, i), {
             label: t, data: filas.map(function (f) { return f[t] || null; }), stack: 'a',
             borderWidth: { right: 2, left: 0, top: 0, bottom: 0 }, borderSkipped: false, borderRadius: 0
           });
@@ -1044,12 +1140,12 @@
       options: {
         indexAxis: 'y',
         scales: { x: { stacked: true, beginAtZero: true, ticks: { precision: 0 }, grid: { color: c.grid }, border: { display: false } }, y: { stacked: true, grid: { display: false }, ticks: { callback: etiquetaCorta } } },
-        layout: { padding: { right: 36 } },
+        layout: { padding: { right: 84 } },
         interaction: { mode: 'index', intersect: false, axis: 'y' },
         plugins: {
           legend: { position: 'top', align: 'start' },
-          etiquetasTotales: { activo: true },
-          tooltip: { filter: function (it) { return it.raw; }, callbacks: { footer: function (its) { return 'Total: ' + filas[its[0].dataIndex].total + ' HU'; } } }
+          etiquetasTotales: { activo: true, formato: function (v) { return v + ' (' + pct(totalAbiertas ? v / totalAbiertas : 0) + ')'; } },
+          tooltip: { filter: function (it) { return it.raw; }, callbacks: { footer: function (its) { var f = filas[its[0].dataIndex]; return 'Total: ' + f.total + uT(' HU (') + pct(f.pct) + ' del total)'; } } }
         }
       },
       plugins: [etiquetasTotales]
@@ -1060,8 +1156,7 @@
     var s = estado.resultado.seguimiento;
     [['cliente', 'porCliente', 'Cliente'], ['sprint', 'porSprint', 'Sprint'], ['modulo', 'porModulo', 'Módulo'], ['asignado', 'porAsignado', 'Asignado a']]
       .forEach(function (p) {
-        tablaCruzada('#t-seg-' + p[0], s[p[1]], s.total, p[2]);
-        if (typeof Chart !== 'undefined') graficoApilado('g-seg-' + p[0], s[p[1]]);
+        if (typeof Chart !== 'undefined') graficoApilado('g-seg-' + p[0], s[p[1]], s.total);
       });
   }
 
@@ -1071,11 +1166,13 @@
     ['enFlujo', 'En flujo'], ['tipoSolicitud', 'Tipo de Solicitud'], ['sprint', 'Sprint'], ['modulo', 'Módulo'],
     ['responsable', 'Responsable'], ['asignado', 'Asignado a'], ['trabajoTotal', 'Trabajo total (h)'],
     ['puntos', 'Puntos de historia'], ['tiempo', 'Tiempo invertido (h)'], ['avance', 'Avance'],
-    ['fechaFin', 'Fecha finalización'], ['precision', 'Precisión HU']
+    ['fechaFin', 'Fecha finalización'], ['precision', 'Precisión HU'], ['husRel', 'Historias relacionadas']
   ];
   function colsDetalle() {
     // Las columnas opcionales solo se muestran si vienen en el Excel
     return COLS_DETALLE.filter(function (c) {
+      if (c[0] === 'husRel') return modoEpicas();
+      if (c[0] === 'trabajoTotal' && modoEpicas()) return false;
       return ['responsable', 'puntos', 'tiempo'].indexOf(c[0]) === -1 || (estado.columnas && estado.columnas[c[0]]);
     });
   }
@@ -1090,13 +1187,15 @@
       if (flujo && r.enFlujo !== flujo) return false;
       if (fase && r.fase !== fase) return false;
       if (q) {
-        var txt = [r.id, r.asunto, r.cliente, r.estado, r.estadoOriginal, r.responsable, r.asignado, r.sprint, r.modulo, r.precision].join(' ').toLowerCase();
+        var txt = [r.id, r.asunto, r.cliente, r.estado, r.estadoOriginal, r.responsable, r.asignado, r.sprint, r.modulo, r.precision]
+          .concat((r.esEpica && r.hus || []).map(function (h) { return h.id + ' ' + h.asunto; })).join(' ').toLowerCase();
         if (txt.indexOf(q) === -1) return false;
       }
       return true;
     }).sort(function (a, b) {
       var va = a[o.campo], vb = b[o.campo], res;
       if (va instanceof Date || vb instanceof Date) res = (va ? va.getTime() : Infinity) - (vb ? vb.getTime() : Infinity);
+      else if (o.campo === 'husRel') res = ((a.hus || []).length - (b.hus || []).length);
       else if (o.campo === 'avance') res = (va === null || va === undefined ? -1 : va) - (vb === null || vb === undefined ? -1 : vb);
       else if (['id', 'trabajoTotal', 'puntos', 'tiempo'].indexOf(o.campo) !== -1) res = Number(va) - Number(vb) || String(va).localeCompare(String(vb));
       else res = String(va || '').localeCompare(String(vb || ''), 'es');
@@ -1107,7 +1206,7 @@
   function renderDetalle() {
     var filas = filasDetalle();
     var o = estado.orden;
-    $('#contador-detalle').textContent = fmtNum.format(filas.length) + ' HU';
+    $('#contador-detalle').textContent = fmtNum.format(filas.length) + ' ' + U();
     $('#t-detalle').innerHTML = '<thead><tr>' + colsDetalle().map(function (c) {
       var flecha = o.campo === c[0] ? (o.asc ? ' ▲' : ' ▼') : '';
       return '<th><button class="btn-texto" data-orden="' + c[0] + '" style="all:unset;cursor:pointer">' + esc(c[1]) + flecha + '</button></th>';
@@ -1116,6 +1215,9 @@
         var v = r[c[0]];
         if (c[0] === 'fechaFin') v = fecha(v);
         if (c[0] === 'avance') return '<td class="num">' + (v === null || v === undefined ? '—' : pct(v, 0)) + '</td>';
+        if (c[0] === 'husRel') {
+          return '<td class="hus-rel">' + (r.esEpica ? (r.hus || []).map(function (h) { return '<span>' + esc(h.id) + ' · ' + esc(h.estado) + '</span>'; }).join('') : '<small>' + esc(r.tipo || '') + '</small>') + '</td>';
+        }
         var cls = c[0] === 'asunto' ? ' class="asunto"' : ['id', 'trabajoTotal', 'puntos', 'tiempo'].indexOf(c[0]) !== -1 ? ' class="num"' : '';
         if (c[0] === 'tiempo') v = v ? fmtDec.format(v) : '';
         if (c[0] === 'puntos') v = v || '';
@@ -1131,14 +1233,17 @@
   function exportarCsv() {
     var filas = filasDetalle();
     var csv = [colsDetalle().map(function (c) { return c[1]; })].concat(filas.map(function (r) {
-      return colsDetalle().map(function (c) { return c[0] === 'fechaFin' ? fecha(r[c[0]]) : r[c[0]]; });
+      return colsDetalle().map(function (c) {
+        if (c[0] === 'husRel') return r.esEpica ? (r.hus || []).map(function (h) { return h.id + ' (' + h.estado + ')'; }).join(', ') : r.tipo;
+        return c[0] === 'fechaFin' ? fecha(r[c[0]]) : r[c[0]];
+      });
     })).map(function (f) {
       return f.map(function (v) { v = String(v === null || v === undefined ? '' : v); return /[";\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(';');
     }).join('\r\n');
     var blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'detalle-hu.csv';
+    a.download = modoEpicas() ? 'detalle-epicas.csv' : 'detalle-hu.csv';
     a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
   }
@@ -1464,6 +1569,7 @@
     $('#cfg-estados').value = estado.config.estados.map(function (e) { return e[0] + ' => ' + e[1]; }).join('\n');
     $('#cfg-avance').value = estado.config.avance.acciones.map(function (x) { return x.accion + ' => ' + +(x.esfuerzo * 100).toFixed(2) + ' => ' + x.estados.join('; '); }).join('\n');
     $('#cfg-avance-actual').checked = !!estado.config.avance.incluirActual;
+    $('#cfg-avance-fijos').value = (estado.config.avance.fijos || []).map(function (f) { return f[0] + ' => ' + +(f[1] * 100).toFixed(2); }).join('\n');
     var dyd = estado.config.dyd;
     $('#cfg-dyd-tipo').value = dyd.tipo;
     $('#cfg-dyd').value = dyd.acciones.map(function (x) { return x.accion + ' => ' + +(x.esfuerzo * 100).toFixed(2) + ' => ' + x.estados.join('; '); }).join('\n');
@@ -1550,7 +1656,16 @@
     });
     if (error) { toast('Línea no válida: "' + error + '". Formato: Acción => % => estados separados por ;'); return; }
     if (!acciones.length) { toast('Agrega al menos una acción.'); return; }
-    estado.config.avance = { acciones: acciones, incluirActual: $('#cfg-avance-actual').checked };
+    var fijos = [], errFijo = '';
+    $('#cfg-avance-fijos').value.split(/\r?\n/).forEach(function (l) {
+      if (!l.trim()) return;
+      var p = l.split('=>').map(function (x) { return x.trim(); });
+      var n = Number(String(p[1] || '').replace('%', '').replace(',', '.'));
+      if (p.length !== 2 || !p[0] || isNaN(n)) { errFijo = errFijo || l; return; }
+      fijos.push([p[0], n / 100]);
+    });
+    if (errFijo) { toast('Línea no válida: "' + errFijo + '". Formato: Estado => %'); return; }
+    estado.config.avance = { version: I.AVANCE.version, acciones: acciones, incluirActual: $('#cfg-avance-actual').checked, fijos: fijos };
     guardar('avance', estado.config.avance);
     actualizar();
     var total = acciones.reduce(function (s, a) { return s + a.esfuerzo; }, 0);
