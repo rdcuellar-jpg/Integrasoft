@@ -53,19 +53,20 @@
   // las HU en fase Cerrado (Entrega a Operaciones, Entrega cliente, CIERRE…) van al 100%
   // y los estados no mencionados suman 0%.
   var AVANCE = {
-    version: 2,
+    version: 3,
     acciones: [
       { accion: 'Levantamiento de requerimientos', esfuerzo: 0.10, estados: ['Levantamiento Requerimiento'] },
       { accion: 'Especificaciones funcionales', esfuerzo: 0.15, estados: ['especificaciones Funcionales'] },
       { accion: 'Aprobación cliente', esfuerzo: 0.05, estados: ['Aprobación cliente'] },
       { accion: 'Desarrollo', esfuerzo: 0.45, estados: ['En desarrollo'] },
-      { accion: 'Pruebas funcionales y documentación', esfuerzo: 0.25, estados: ['Pruebas funcionales y Documentación'] }
+      { accion: 'Pruebas funcionales y documentación', esfuerzo: 0.15, estados: ['Pruebas funcionales y Documentación'] },
+      // Despliegue: Entrega a Operaciones, Entrega cliente y el resto de la fase Cerrado (CIERRE, Cierre…)
+      { accion: 'Despliegue', esfuerzo: 0.10, estados: ['Entrega a Operaciones', 'Entrega cliente'] }
     ],
     // true: la HU suma la acción de su estado y las anteriores
     incluirActual: true,
-    // Estados con un % fijo (se revisan antes de la regla de fase Cerrado = 100%).
-    // Entrega cliente se cuenta como Entrega a Operaciones (estados equivalentes).
-    fijos: [['Entrega a Operaciones', 0.9], ['Entrega cliente', 0.9]]
+    // Estados con un % fijo (se revisan antes de la tabla de acciones)
+    fijos: []
   };
 
   // Avance de los paquetes Diseño y Desarrollo relacionados con las HU (Avance del sprint,
@@ -667,12 +668,14 @@
   function avanceHU(h, tabla) {
     var fijo = (tabla.fijos || []).find(function (f) { return coincideCriterio(h.estado, f[0]); });
     if (fijo) return { avance: Number(fijo[1]) || 0, accion: texto(fijo[0]), orden: 98 };
-    if (h.fase === 'Cerrado') return { avance: 1, accion: 'Ejecutada', orden: 99 };
     var e = normalizar(h.estado);
     for (var i = 0; i < tabla.filas.length; i++) {
       var f = tabla.filas[i];
       if (f.estados.some(function (x) { return normalizar(x) === e; })) return { avance: Math.min(1, f.avance), accion: f.accion, orden: f.orden };
     }
+    // El resto de la fase Cerrado cuenta 100% dentro de la última acción (Despliegue)
+    var ultima = tabla.filas[tabla.filas.length - 1];
+    if (h.fase === 'Cerrado') return { avance: 1, accion: ultima ? ultima.accion : 'Ejecutada', orden: ultima ? ultima.orden : 99 };
     return { avance: 0, accion: 'Sin avance definido', orden: -1 };
   }
 

@@ -172,39 +172,40 @@ test('las HU en Entrega a Clientes se suman a Entrega a Operaciones', () => {
   assert.equal(r3.base.consideradas, r.base.consideradas - 2);
 });
 
-test('avance por estado: acción actual + anteriores; Entrega a Operaciones 90%; cerradas 100%; otros 0%', () => {
+test('avance por estado: acción actual + anteriores; Pruebas 90%; Despliegue (entregas y cierre) 100%; otros 0%', () => {
   const tabla = I.tablaAvance();
-  assert.deepEqual(tabla.filas.map((f) => Math.round(f.avance * 100)), [10, 25, 30, 75, 100]);
+  assert.deepEqual(tabla.filas.map((f) => Math.round(f.avance * 100)), [10, 25, 30, 75, 90, 100]);
   assert.equal(Math.round(tabla.total * 100), 100);
   const av = (estado, fase = 'Análisis') => Math.round(I.avanceHU({ estado, fase }, tabla).avance * 100);
   assert.equal(av('Levantamiento Requerimiento'), 10);
   assert.equal(av('especificaciones Funcionales'), 25);
   assert.equal(av('Aprobación cliente'), 30);
   assert.equal(av('En desarrollo', 'Desarrollo'), 75);
-  assert.equal(av('Pruebas funcionales y Documentación', 'Pruebas'), 100);
-  assert.equal(av('Entrega a Operaciones', 'Cerrado'), 90);
-  assert.equal(av('Entrega cliente', 'Cerrado'), 90);
+  assert.equal(av('Pruebas funcionales y Documentación', 'Pruebas'), 90);
+  assert.equal(av('Entrega a Operaciones', 'Cerrado'), 100);
+  assert.equal(av('Entrega cliente', 'Cerrado'), 100);
+  assert.equal(I.avanceHU({ estado: 'Cierre', fase: 'Cerrado' }, tabla).accion, 'Despliegue');
   assert.equal(av('CIERRE en Desarrollo o Solución', 'Cerrado'), 100);
   assert.equal(av('Backlog'), 0);
   assert.equal(av('Revisión (IDS)', 'Desarrollo'), 0);
   // Sin incluir la acción actual (solo las anteriores)
   const t2 = I.tablaAvance(Object.assign({}, I.AVANCE, { incluirActual: false }));
-  assert.deepEqual(t2.filas.map((f) => Math.round(f.avance * 100)), [0, 10, 25, 30, 75]);
+  assert.deepEqual(t2.filas.map((f) => Math.round(f.avance * 100)), [0, 10, 25, 30, 75, 90]);
 
   const a = I.calcularAvance(registros);
   assert.equal(a.n, 122);
-  // 58 cierres 100% + 29 Entrega a Op. 90% + 8 lev. 10% + 1 espec. 25% + 15 desarrollo 75% + 9 pruebas 100%
-  const esperado = (58 + 29 * 0.9 + 8 * 0.10 + 0.25 + 15 * 0.75 + 9) / 122;
+  // 58 cierres + 29 Entrega a Op. al 100% (Despliegue) + 8 lev. 10% + 1 espec. 25% + 15 desarrollo 75% + 9 pruebas 90%
+  const esperado = (58 + 29 + 8 * 0.10 + 0.25 + 15 * 0.75 + 9 * 0.9) / 122;
   assert.ok(Math.abs(a.promedio - esperado) < 1e-9);
   assert.equal(a.tramos.reduce((s, t) => s + t.n, 0), 122);
   assert.equal(a.porCliente.reduce((s, g) => s + g.n, 0), 122);
 });
-test('avance: Entrega cliente vale lo mismo que Entrega a Operaciones (90%)', () => {
+test('avance: Entrega cliente vale lo mismo que Entrega a Operaciones (Despliegue 100%)', () => {
   const m = ejemplo.matriz.map((f) => f.slice());
   const id = String(m.slice(2).find((f) => f[7] === 'En desarrollo')[1]);
   m.forEach((f, i) => { if (i > 1 && String(f[1]) === id) f[7] = 'Entrega cliente'; });
   const a = I.calcularAvance(I.parsearHoja(m).registros);
-  assert.equal(a.lista.find((x) => x.hu.id === id).avance, 0.9);
+  assert.equal(a.lista.find((x) => x.hu.id === id).avance, 1);
 });
 
 test('el módulo se toma de la columna Módulo afectado', () => {
@@ -337,7 +338,7 @@ test('épicas: se cuentan las épicas; estado de la HU menos avanzada; horas y t
   assert.equal(r.kpis.find((k) => k.id === 'horas').numerador, 52);
   const a = I.calcularAvance(p.registros);
   const av = Object.fromEntries(a.lista.map((x) => [x.hu.id, x.avance]));
-  assert.ok(Math.abs(av['500'] - (0.75 + 1) / 2) < 1e-9); // promedio de sus HU
-  assert.equal(av['600'], 0.9);
+  assert.ok(Math.abs(av['500'] - (0.75 + 0.9) / 2) < 1e-9); // promedio de sus HU
+  assert.equal(av['600'], 1);
   assert.ok(Math.abs(av['4'] - 0.1) < 1e-9);
 });

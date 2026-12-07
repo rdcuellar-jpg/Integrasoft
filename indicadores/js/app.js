@@ -367,7 +367,8 @@
 
   // ---------- avance por estado ----------
   function claseAccion(orden) {
-    return orden === 99 ? 'acc-ok' : orden >= 0 ? 'acc-' + (orden % 5 + 1) : 'acc-0';
+    var ultima = estado.avance && estado.avance.tabla ? estado.avance.tabla.filas.length - 1 : -2;
+    return orden === 99 || orden === ultima ? 'acc-ok' : orden >= 0 ? 'acc-' + (orden % 5 + 1) : 'acc-0';
   }
   function barraAvance(v) {
     var p = Math.max(0, Math.min(1, v || 0)) * 100;
@@ -399,13 +400,12 @@
     a.porEstado.forEach(function (e) { cuenta[e.orden] = (cuenta[e.orden] || 0) + e.n; });
     var filas = a.tabla.filas.map(function (f) {
       return '<tr><td><span class="acc ' + claseAccion(f.orden) + '">' + esc(f.accion) + '</span></td><td class="num">' + pct(f.esfuerzo, 0) +
-        '</td><td class="num">' + pct(f.avance, 0) + '</td><td>' + esc(f.estados.join(', ')) + '</td><td class="num">' + fmtNum.format(cuenta[f.orden] || 0) + '</td></tr>';
+        '</td><td class="num">' + pct(f.avance, 0) + '</td><td>' + esc(f.estados.join(', ') + (f.orden === a.tabla.filas.length - 1 ? ' y el resto de la fase Cerrado (CIERRE, Cierre…)' : '')) + '</td><td class="num">' + fmtNum.format(cuenta[f.orden] || 0) + '</td></tr>';
     });
     filas.push('<tr class="total"><td>Total</td><td class="num">' + pct(a.tabla.total, 0) + '</td><td></td><td></td><td></td></tr>');
     a.tabla.fijos.forEach(function (f) {
       filas.push('<tr><td><span class="acc acc-5">' + esc(f[0]) + '</span></td><td class="num"></td><td class="num">' + pct(f[1], 0) + '</td><td>' + esc(f[0]) + ' (porcentaje fijo)</td><td class="num">' + fmtNum.format(a.porEstado.filter(function (e) { return e.orden === 98 && e.accion === f[0]; }).reduce(function (s, e) { return s + e.n; }, 0)) + '</td></tr>');
     });
-    filas.push('<tr><td><span class="acc acc-ok">Cerradas</span></td><td class="num"></td><td class="num">100%</td><td>Resto de la fase Cerrado: CIERRE, Cierre…</td><td class="num">' + fmtNum.format(cuenta[99] || 0) + '</td></tr>');
     filas.push('<tr><td><span class="acc acc-0">Otros estados</span></td><td class="num"></td><td class="num">0%</td><td>Backlog, Aprobacion PO, Revisión (IDS)…</td><td class="num">' + fmtNum.format(cuenta[-1] || 0) + '</td></tr>');
     var aviso = Math.abs(a.tabla.total - 1) > 0.0001 ? '<p class="alerta">Los porcentajes de esfuerzo suman ' + pct(a.tabla.total, 0) + '; deberían sumar 100%. Ajústalos en Configuración.</p>' : '';
     $('#t-av-esfuerzo-tabla').innerHTML = '<thead><tr><th>Acción</th><th class="num">% del esfuerzo</th><th class="num">Avance en este estado</th><th>Estados del ERP</th><th class="num">HU</th></tr></thead><tbody>' + filas.join('') + '</tbody>';

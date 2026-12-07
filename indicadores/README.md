@@ -106,9 +106,8 @@ Arriba se elige el **informe** (corte) que se quiere ver; todas las vistas muest
   | Especificaciones funcionales | 15 % | 25 % |
   | Aprobación cliente | 5 % | 30 % |
   | Desarrollo | 45 % | 75 % |
-  | Pruebas funcionales y documentación | 25 % | 100 % |
-  | Entrega a Operaciones y Entrega cliente (porcentaje fijo) | | 90 % |
-  | Resto de la fase Cerrado (CIERRE, Cierre…) | | 100 % |
+  | Pruebas funcionales y documentación | 15 % | 90 % |
+  | Despliegue: Entrega a Operaciones, Entrega cliente y resto de la fase Cerrado (CIERRE, Cierre…) | 10 % | 100 % |
   | Estados no mencionados (Backlog, Aprobacion PO, Revisión (IDS)…) | | 0 % |
 
   Cada HU suma el % de la acción en la que está más el de las acciones anteriores. Con épicas, el avance de una épica es
