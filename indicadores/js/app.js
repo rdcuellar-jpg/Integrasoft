@@ -422,12 +422,11 @@
     }).join('') + '</div>';
 
     // Por estado
-    $('#t-av-estado-tabla').innerHTML = '<thead><tr><th>Estado</th><th>Acción</th><th>Avance</th><th class="num">HU</th><th class="num">Aporte al promedio</th></tr></thead><tbody>' +
+    $('#t-av-estado-tabla').innerHTML = '<thead><tr><th>Estado</th><th>Avance</th><th class="num">HU</th><th class="num">Aporte al promedio</th></tr></thead><tbody>' +
       a.porEstado.map(function (e) {
         var orig = Object.keys(e.originales).map(function (k) { return k + ' (' + e.originales[k] + ')'; });
-        return '<tr><td>' + esc(e.estado) + (orig.length ? '<small class="estado-erp">Incluye ' + esc(orig.join(', ')) + '</small>' : '') + '</td><td><span class="acc ' + claseAccion(e.orden) + '">' + esc(e.accion) +
-          '</span></td><td class="av-celda">' + barraAvance(e.avance) + '<b>' + pct(e.avance, 0) + '</b></td><td class="num">' + fmtNum.format(e.n) + '</td><td class="num">' + fmtPp.format(e.aporte * 100) + ' pp</td></tr>';
-      }).join('') + '<tr class="total"><td colspan="3">Avance promedio</td><td class="num">' + fmtNum.format(a.n) + '</td><td class="num">' + pct(a.promedio) + '</td></tr></tbody>';
+        return '<tr><td>' + esc(e.estado) + (orig.length ? '<small class="estado-erp">Incluye ' + esc(orig.join(', ')) + '</small>' : '') + '</td><td class="av-celda">' + barraAvance(e.avance) + '<b>' + pct(e.avance, 0) + '</b></td><td class="num">' + fmtNum.format(e.n) + '</td><td class="num">' + fmtPp.format(e.aporte * 100) + ' pp</td></tr>';
+      }).join('') + '<tr class="total"><td colspan="2">Avance promedio</td><td class="num">' + fmtNum.format(a.n) + '</td><td class="num">' + pct(a.promedio) + '</td></tr></tbody>';
 
     // Por grupo
     var g = ['porCliente', 'porSprint', 'porModulo', 'porAsignado'].indexOf(estado.avGrupo) === -1 ? 'porCliente' : estado.avGrupo;

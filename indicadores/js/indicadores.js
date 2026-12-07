@@ -694,12 +694,15 @@
     var n = lista.length;
     var suma = lista.reduce(function (s, x) { return s + x.avance; }, 0);
     var porEstado = {};
+    // Los estados de la última acción (Despliegue: Entrega a Operaciones, Entrega cliente, cierre) se unifican en un solo estado
+    var ultima = tabla.filas[tabla.filas.length - 1];
     lista.forEach(function (x) {
-      var k = x.hu.estado;
+      var k = ultima && x.orden === ultima.orden ? ultima.accion : x.hu.estado;
       if (!porEstado[k]) porEstado[k] = { estado: k, accion: x.accion, orden: x.orden, avance: x.avanceEstado, n: 0, suma: 0, originales: {} };
       porEstado[k].n++;
       porEstado[k].suma += x.avance;
-      if (x.hu.estadoOriginal && x.hu.estadoOriginal !== k) porEstado[k].originales[x.hu.estadoOriginal] = (porEstado[k].originales[x.hu.estadoOriginal] || 0) + 1;
+      var orig = k === x.hu.estado ? x.hu.estadoOriginal : (x.hu.estadoOriginal || x.hu.estado);
+      if (orig && orig !== k) porEstado[k].originales[orig] = (porEstado[k].originales[orig] || 0) + 1;
     });
     var estados = Object.keys(porEstado).map(function (k) { return porEstado[k]; })
       .sort(function (a, b) { return a.avance - b.avance || a.orden - b.orden || b.n - a.n; });

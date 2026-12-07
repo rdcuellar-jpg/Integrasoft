@@ -342,3 +342,14 @@ test('épicas: se cuentan las épicas; estado de la HU menos avanzada; horas y t
   assert.equal(av['600'], 1);
   assert.ok(Math.abs(av['4'] - 0.1) < 1e-9);
 });
+
+test('avance por estado: Entrega a Operaciones, Entrega cliente y cierre se unifican en Despliegue', () => {
+  const a = I.calcularAvance(registros);
+  const nombres = a.porEstado.map((e) => e.estado);
+  assert.ok(nombres.includes('Despliegue'));
+  assert.ok(!nombres.includes('Entrega a Operaciones') && !nombres.includes('Cierre'));
+  const d = a.porEstado.find((e) => e.estado === 'Despliegue');
+  assert.equal(d.n, 58 + 29);   // 57 CIERRE + 1 Cierre + 29 Entrega a Operaciones
+  assert.equal(d.avance, 1);
+  assert.equal(a.porEstado.reduce((s, e) => s + e.n, 0), 122);
+});
