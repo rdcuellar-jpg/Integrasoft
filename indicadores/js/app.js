@@ -26,11 +26,66 @@
       parametros: leer('parametros', {}),
       estados: leer('estados', null) || I.ESTADOS.slice(),
       equivalencias: leer('equivalencias', null) || I.EQUIVALENCIAS.slice(),
-      avance: leer('avance', null) || JSON.parse(JSON.stringify(I.AVANCE)),
+      avance: avanceGuardado(),
       dyd: leer('dyd', null) || JSON.parse(JSON.stringify(I.AVANCE_DYD))
     },
     sprint: leer('sprint', null)
   };
+
+  // La tabla de avance guardada antes de la versión 2 (sin estados fijos) se reemplaza por la actual
+  function avanceGuardado() {
+    var av = leer('avance', null);
+    return av && av.version === I.AVANCE.version ? av : JSON.parse(JSON.stringify(I.AVANCE));
+  }
+
+  // Con el formato de épicas la unidad de conteo son las épicas, no las HU
+  function modoEpicas() { return !!(estado.columnas && estado.columnas.epicas); }
+  function U() { return modoEpicas() ? 'épicas' : 'HU'; }
+  function Uc() { return modoEpicas() ? 'Épicas' : 'HU'; }
+  /** Cambia "HU" por "épicas" en un texto cuando el archivo trae épicas. */
+  function uT(s) {
+    if (!modoEpicas() || !s || s.indexOf('HU') === -1) return s;
+    return s.replace(/Precisión HU/g, '\u0001').replace(/Historias? de Usuario/g, function (m) { return m.replace('Usuario', '\u0002'); })
+      .replace(/(Cada|cada|Una|una|Ninguna|ninguna) HU\b/g, function (m, a) { return a + ' épica'; })
+      .replace(/(^|[^A-Za-zÁ-úñÑ])HU\b/g, function (m, p, off) { return p + (off + p.length === 0 || /\n/.test(s.slice(0, off + p.length)) && s.slice(0, off + p.length).trim() === '' ? 'Épicas' : 'épicas'); })
+      .replace(/\u0001/g, 'Precisión HU').replace(/\u0002/g, 'Usuario');
+  }
+  // Textos fijos de las pestañas que cuentan por unidad (no Sprint ni Configuración, que hablan de HU)
+  var ORIGINAL = new WeakMap();
+  var ZONAS_UNIDAD = ['[role="tablist"]', '[data-panel="dashboard"]', '[data-panel="seguimiento"]', '[data-panel="detalle"]', '[data-panel="avance"]', '[data-panel="comparativo"]', '#fuente-info'];
+  function aplicarUnidad() {
+    ZONAS_UNIDAD.forEach(function (sel) {
+      $$(sel).forEach(function (raiz) {
+        var w = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT, {
+          acceptNode: function (n) { return n.parentNode.closest('tbody, select, option, script') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT; }
+        });
+        var n;
+        while ((n = w.nextNode())) {
+          if (!ORIGINAL.has(n)) ORIGINAL.set(n, n.nodeValue);
+          var t = uT(ORIGINAL.get(n));
+          if (n.nodeValue !== t) n.nodeValue = t;
+        }
+        $$('[aria-label], [title], [placeholder]', raiz).forEach(function (el) {
+          if (el.closest('tbody')) return;
+          ['aria-label', 'title', 'placeholder'].forEach(function (a) {
+            if (!el.hasAttribute(a)) return;
+            var k = 'data-orig-' + a;
+            if (!el.hasAttribute(k)) el.setAttribute(k, el.getAttribute(a));
+            el.setAttribute(a, uT(el.getAttribute(k)));
+          });
+        });
+      });
+    });
+  }
+
+  // HU de una lista de unidades (épicas o HU), sin repetir
+  function husDe(lista) {
+    var vistos = {}, res = [];
+    lista.forEach(function (u) {
+      (u.hus || [u]).forEach(function (h) { if (!vistos[h.id]) { vistos[h.id] = true; res.push(h); } });
+    });
+    return res;
+  }
 
   // ---------- utilidades ----------
   function leer(k, def) {
@@ -46,7 +101,7 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
-  var fmtNum = new Intl.NumberFormat('es-CO');
+  var fmtNum = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 1 });
   function pct(v, dec) {
     if (v === null || v === undefined) return 'N/D';
     return (v * 100).toLocaleString('es-CO', { minimumFractionDigits: dec === undefined ? 1 : dec, maximumFractionDigits: dec === undefined ? 1 : dec }) + '%';
@@ -130,6 +185,7 @@
     estado.fuente = fuente;
     estado.cargado = cuando;
     estado.registros = p.registros;
+    estado.hus = p.hus;
     estado.filasLeidas = p.filasLeidas;
     estado.columnas = p.columnas;
     if (!estado.historicoPersistente) guardar('datos', { matriz: matriz, fuente: fuente, cargado: cuando.toISOString() });
@@ -147,7 +203,9 @@
     estado.cache = {};
     estado.versionConfig++;
     if (!estado.matriz) return;
-    estado.registros = I.parsearHoja(estado.matriz, opcionesParseo()).registros;
+    var p = I.parsearHoja(estado.matriz, opcionesParseo());
+    estado.registros = p.registros;
+    estado.hus = p.hus;
     construirFiltros();
     actualizar();
   }
@@ -291,7 +349,7 @@
     estado.avance = I.calcularAvance(filtrados, estado.config.avance);
     estado.registros.forEach(function (h) { h.avance = null; });
     estado.avance.lista.forEach(function (x) { x.hu.avance = x.avance; });
-    estado.sprintRes = I.calcularSprint(filtrados, estado.config.dyd);
+    estado.sprintRes = I.calcularSprint(husDe(filtrados), estado.config.dyd);
     renderFuente();
     renderResumen();
     renderKpis();
@@ -304,6 +362,7 @@
     renderAvance();
     renderSprint();
     renderComparativo();
+    aplicarUnidad();
   }
 
   // ---------- avance por estado ----------
@@ -322,10 +381,13 @@
       ? 'Las HU consideradas llevan ' + pct(a.promedio) + ' de avance promedio'
       : 'No hay HU consideradas para calcular el avance';
     var accionActual = estado.config.avance.incluirActual;
+    var fijos = a.tabla.fijos.length ? ' ' + a.tabla.fijos.map(function (f) { return f[0] + ' cuenta ' + pct(f[1], 0); }).join('; ') + '.' : '';
     $('#av-detalle').textContent = a.n
-      ? fmtNum.format(a.ejecutadas) + ' HU están ejecutadas (Entrega a Operaciones, Entrega cliente o cerradas), ' +
+      ? fmtNum.format(a.ejecutadas) + ' HU están ejecutadas al 100%, ' +
         fmtNum.format(a.enCurso) + ' van en curso y ' + fmtNum.format(a.sinAvance) + ' no tienen avance. ' +
-        (accionActual ? 'Cada HU suma la acción de su estado y las anteriores.' : 'Cada HU suma solo las acciones que ya terminó, antes de su estado actual.')
+        (accionActual ? 'Cada Historia de Usuario suma la acción de su estado y las anteriores.' : 'Cada Historia de Usuario suma solo las acciones que ya terminó, antes de su estado actual.') +
+        (modoEpicas() ? ' El estado y el avance se toman de las Historias de Usuario relacionadas: cada épica promedia el avance de sus Historias de Usuario.' : '') +
+        fijos
       : '';
     $('#av-cifras').innerHTML = [
       ['Avance promedio', pct(a.promedio)], ['HU ejecutadas', fmtNum.format(a.ejecutadas)],
@@ -340,7 +402,10 @@
         '</td><td class="num">' + pct(f.avance, 0) + '</td><td>' + esc(f.estados.join(', ')) + '</td><td class="num">' + fmtNum.format(cuenta[f.orden] || 0) + '</td></tr>';
     });
     filas.push('<tr class="total"><td>Total</td><td class="num">' + pct(a.tabla.total, 0) + '</td><td></td><td></td><td></td></tr>');
-    filas.push('<tr><td><span class="acc acc-ok">Ejecutadas</span></td><td class="num"></td><td class="num">100%</td><td>Fase Cerrado: Entrega a Operaciones, Entrega cliente, CIERRE, Cierre…</td><td class="num">' + fmtNum.format(a.ejecutadas) + '</td></tr>');
+    a.tabla.fijos.forEach(function (f) {
+      filas.push('<tr><td><span class="acc acc-5">' + esc(f[0]) + '</span></td><td class="num"></td><td class="num">' + pct(f[1], 0) + '</td><td>' + esc(f[0]) + ' (porcentaje fijo)</td><td class="num">' + fmtNum.format(a.porEstado.filter(function (e) { return e.orden === 98 && e.accion === f[0]; }).reduce(function (s, e) { return s + e.n; }, 0)) + '</td></tr>');
+    });
+    filas.push('<tr><td><span class="acc acc-ok">Cerradas</span></td><td class="num"></td><td class="num">100%</td><td>Resto de la fase Cerrado: CIERRE, Cierre…</td><td class="num">' + fmtNum.format(cuenta[99] || 0) + '</td></tr>');
     filas.push('<tr><td><span class="acc acc-0">Otros estados</span></td><td class="num"></td><td class="num">0%</td><td>Backlog, Aprobacion PO, Revisión (IDS)…</td><td class="num">' + fmtNum.format(cuenta[-1] || 0) + '</td></tr>');
     var aviso = Math.abs(a.tabla.total - 1) > 0.0001 ? '<p class="alerta">Los porcentajes de esfuerzo suman ' + pct(a.tabla.total, 0) + '; deberían sumar 100%. Ajústalos en Configuración.</p>' : '';
     $('#t-av-esfuerzo-tabla').innerHTML = '<thead><tr><th>Acción</th><th class="num">% del esfuerzo</th><th class="num">Avance en este estado</th><th>Estados del ERP</th><th class="num">HU</th></tr></thead><tbody>' + filas.join('') + '</tbody>';
@@ -399,7 +464,7 @@
 
     // Sprints disponibles: los del corte actual y los de los cortes cargados como Sprint
     var cortesSprint = estado.informes.filter(function (i) { return i.tipo === 'sprint'; }).map(function (inf) {
-      return { inf: inf, corte: inf.corte, registros: registrosDeInforme(inf) };
+      return { inf: inf, corte: inf.corte, registros: husDe(registrosDeInforme(inf)) };
     });
     var nombres = {};
     sp.porSprint.forEach(function (x) { nombres[x.nombre] = true; });
@@ -580,7 +645,10 @@
     var filtros = Object.keys(estado.filtros).filter(function (k) { return estado.filtros[k]; }).length;
     $('#fuente-info').innerHTML = 'Corte cargado desde <strong>' + esc(estado.fuente) + '</strong>' +
       (estado.cargado ? ' el ' + esc(estado.cargado.toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' })) : '') +
-      ', con ' + fmtNum.format(estado.filasLeidas) + ' filas y ' + fmtNum.format(estado.registros.length) + ' HU únicas.' +
+      ', con ' + fmtNum.format(estado.filasLeidas) + ' filas y ' + fmtNum.format(estado.registros.length) + ' HU únicas' +
+      (modoEpicas() ? ' (' + fmtNum.format(estado.registros.filter(function (u) { return u.esEpica; }).length) + ' épicas y ' +
+        fmtNum.format(estado.registros.filter(function (u) { return !u.esEpica; }).length) + ' Historias de Usuario sin épica, que se cuentan solas). Se relacionan ' +
+        fmtNum.format((estado.hus || []).length) + ' Historias de Usuario.' : '.') +
       (filtros ? ' Las cifras reflejan los filtros aplicados.' : '');
     $('#filtros-activos').textContent = filtros ? String(filtros) : '';
     var no = Object.keys(r.estadosNoListados);
@@ -861,6 +929,13 @@
   function colorFase(c) {
     return { 'Análisis': cssVar('--fase-1'), 'Desarrollo': cssVar('--fase-2'), 'Pruebas': cssVar('--fase-3'), 'Cerrado': cssVar('--fase-4') };
   }
+  // Color de un tipo: los estándar conservan su color; con la Clasificación de Épica cada tipo toma uno distinto por posición
+  function colorDeTipo(c, t, i) {
+    var tipos = estado.resultado && estado.resultado.tipos || I.TIPOS_SOLICITUD;
+    if (t === I.SIN_CLASIFICAR) return c.muted;
+    if (tipos.join() === I.TIPOS_SOLICITUD.join()) return colorTipo(c)[t] || c.s[i % c.s.length];
+    return c.s[i % c.s.length];
+  }
   function colorTipo(c) {
     return { 'Desarrollo Contratado': c.s[0], 'Mejora Funcional': c.s[1], 'Deuda Tecnica': c.s[2], 'Garantía': c.s[6], 'Sin clasificar': c.muted };
   }
@@ -952,8 +1027,8 @@
       data: {
         labels: r.mensual.map(function (m) { return r.anio ? MESES[+m.mes.split('-')[1] - 1] : nombreMes(m.mes); }),
         datasets: [
-          barra(c, cf['Cerrado'], { label: 'HU cerradas', data: r.mensual.map(function (m) { return m.cerradas; }) }),
-          barra(c, cf['Análisis'], { label: 'HU abiertas con fin planificado', data: r.mensual.map(function (m) { return m.abiertas; }) })
+          barra(c, cf['Cerrado'], { label: uT('HU cerradas'), data: r.mensual.map(function (m) { return m.cerradas; }) }),
+          barra(c, cf['Análisis'], { label: uT('HU abiertas con fin planificado'), data: r.mensual.map(function (m) { return m.abiertas; }) })
         ]
       },
       options: {
@@ -962,7 +1037,7 @@
         plugins: { legend: { position: 'top', align: 'start' } }
       }
     });
-    $('#nota-mensual').textContent = r.sinFecha.cerradas + ' HU cerradas y ' + r.sinFecha.abiertas +
+    $('#nota-mensual').textContent = r.sinFecha.cerradas + uT(' HU cerradas y ') + r.sinFecha.abiertas +
       ' abiertas no tienen fecha de finalización' + (r.anio ? ' en ' + r.anio : '') + ', por eso no aparecen en el gráfico.';
     var anios = r.anios.slice();
     if (r.anio && anios.indexOf(r.anio) === -1) anios.push(r.anio);
@@ -983,13 +1058,13 @@
       document.getElementById(id).parentNode.style.height = Math.max(200, filas.length * 30 + 50) + 'px';
       grafico(id, {
         type: 'bar',
-        data: { labels: filas.map(function (f) { return f.nombre; }), datasets: [barra(c, navy, { label: 'HU', data: filas.map(function (f) { return f.n; }), borderRadius: 1, maxBarThickness: 16 })] },
+        data: { labels: filas.map(function (f) { return f.nombre; }), datasets: [barra(c, navy, { label: Uc(), data: filas.map(function (f) { return f.n; }), borderRadius: 1, maxBarThickness: 16 })] },
         options: {
           indexAxis: 'y', scales: sinGrid(true), layout: { padding: { right: 64 } },
           plugins: {
             legend: { display: false },
             etiquetasTotales: { activo: true, formato: function (v, i) { return extraTooltip ? extraTooltip(v, i) : String(v); } },
-            tooltip: { callbacks: { label: function (it) { return ' ' + it.raw + ' HU'; } } }
+            tooltip: { callbacks: { label: function (it) { return ' ' + it.raw + uT(' HU'); } } }
           }
         },
         plugins: [etiquetasTotales]
@@ -1002,13 +1077,13 @@
 
     grafico('g-fase', {
       type: 'bar',
-      data: { labels: r.porFase.map(function (f) { return f.fase; }), datasets: [barra(c, navy, { label: 'HU', data: r.porFase.map(function (f) { return f.n; }), borderRadius: 1, maxBarThickness: 56, categoryPercentage: 0.8 })] },
+      data: { labels: r.porFase.map(function (f) { return f.fase; }), datasets: [barra(c, navy, { label: Uc(), data: r.porFase.map(function (f) { return f.n; }), borderRadius: 1, maxBarThickness: 56, categoryPercentage: 0.8 })] },
       options: {
         scales: sinGrid(false), layout: { padding: { top: 22 } },
         plugins: {
           legend: { display: false },
           etiquetasTotales: { activo: true },
-          tooltip: { callbacks: { label: function (it) { return ' ' + it.raw + ' HU (' + pct(r.porFase[it.dataIndex].pct) + ')'; } } }
+          tooltip: { callbacks: { label: function (it) { return ' ' + it.raw + uT(' HU (') + pct(r.porFase[it.dataIndex].pct) + ')'; } } }
         }
       },
       plugins: [etiquetasTotales]
@@ -1026,7 +1101,7 @@
             base.forEach(function (l, i) { l.text = (i ? 'Cerradas ' : 'Abiertas ') + pct(flujo[i].pct) + ' (' + flujo[i].n + ')'; });
             return base;
           } } },
-          tooltip: { callbacks: { label: function (it) { return ' ' + it.label + ': ' + it.raw + ' HU (' + pct(flujo[it.dataIndex].pct) + ')'; } } }
+          tooltip: { callbacks: { label: function (it) { return ' ' + it.label + ': ' + it.raw + uT(' HU (') + pct(flujo[it.dataIndex].pct) + ')'; } } }
         }
       }
     });
@@ -1035,11 +1110,11 @@
     document.getElementById('g-modulo').parentNode.style.height = '300px';
     grafico('g-modulo', {
       type: 'bar',
-      data: { labels: modulos.map(function (f) { return f.nombre; }), datasets: [barra(c, navy, { label: 'HU abiertas', data: modulos.map(function (f) { return f.n; }), borderRadius: 1, maxBarThickness: 18 })] },
+      data: { labels: modulos.map(function (f) { return f.nombre; }), datasets: [barra(c, navy, { label: uT('HU abiertas'), data: modulos.map(function (f) { return f.n; }), borderRadius: 1, maxBarThickness: 18 })] },
       options: {
         scales: Object.assign(sinGrid(false), { x: { grid: { display: false }, border: { color: c.grid }, ticks: { maxRotation: 45, minRotation: 45, autoSkip: false, callback: etiquetaCorta } } }),
         layout: { padding: { top: 18 } },
-        plugins: { legend: { display: false }, etiquetasTotales: { activo: true }, tooltip: { callbacks: { label: function (it) { return ' ' + it.raw + ' HU abiertas'; } } } }
+        plugins: { legend: { display: false }, etiquetasTotales: { activo: true }, tooltip: { callbacks: { label: function (it) { return ' ' + it.raw + uT(' HU abiertas'); } } } }
       },
       plugins: [etiquetasTotales]
     });
@@ -1056,8 +1131,8 @@
       type: 'bar',
       data: {
         labels: filas.map(function (f) { return f.nombre || '(vacío)'; }),
-        datasets: I.TIPOS_SOLICITUD.map(function (t, i) {
-          return barra(c, ct[t], {
+        datasets: (estado.resultado.tipos || I.TIPOS_SOLICITUD).map(function (t, i) {
+          return barra(c, colorDeTipo(c, t, i), {
             label: t, data: filas.map(function (f) { return f[t] || null; }), stack: 'a',
             borderWidth: { right: 2, left: 0, top: 0, bottom: 0 }, borderSkipped: false, borderRadius: 0
           });
@@ -1071,7 +1146,7 @@
         plugins: {
           legend: { position: 'top', align: 'start' },
           etiquetasTotales: { activo: true, formato: function (v) { return v + ' (' + pct(totalAbiertas ? v / totalAbiertas : 0) + ')'; } },
-          tooltip: { filter: function (it) { return it.raw; }, callbacks: { footer: function (its) { var f = filas[its[0].dataIndex]; return 'Total: ' + f.total + ' HU (' + pct(f.pct) + ' del total)'; } } }
+          tooltip: { filter: function (it) { return it.raw; }, callbacks: { footer: function (its) { var f = filas[its[0].dataIndex]; return 'Total: ' + f.total + uT(' HU (') + pct(f.pct) + ' del total)'; } } }
         }
       },
       plugins: [etiquetasTotales]
@@ -1092,11 +1167,13 @@
     ['enFlujo', 'En flujo'], ['tipoSolicitud', 'Tipo de Solicitud'], ['sprint', 'Sprint'], ['modulo', 'Módulo'],
     ['responsable', 'Responsable'], ['asignado', 'Asignado a'], ['trabajoTotal', 'Trabajo total (h)'],
     ['puntos', 'Puntos de historia'], ['tiempo', 'Tiempo invertido (h)'], ['avance', 'Avance'],
-    ['fechaFin', 'Fecha finalización'], ['precision', 'Precisión HU']
+    ['fechaFin', 'Fecha finalización'], ['precision', 'Precisión HU'], ['husRel', 'Historias relacionadas']
   ];
   function colsDetalle() {
     // Las columnas opcionales solo se muestran si vienen en el Excel
     return COLS_DETALLE.filter(function (c) {
+      if (c[0] === 'husRel') return modoEpicas();
+      if (c[0] === 'trabajoTotal' && modoEpicas()) return false;
       return ['responsable', 'puntos', 'tiempo'].indexOf(c[0]) === -1 || (estado.columnas && estado.columnas[c[0]]);
     });
   }
@@ -1111,13 +1188,15 @@
       if (flujo && r.enFlujo !== flujo) return false;
       if (fase && r.fase !== fase) return false;
       if (q) {
-        var txt = [r.id, r.asunto, r.cliente, r.estado, r.estadoOriginal, r.responsable, r.asignado, r.sprint, r.modulo, r.precision].join(' ').toLowerCase();
+        var txt = [r.id, r.asunto, r.cliente, r.estado, r.estadoOriginal, r.responsable, r.asignado, r.sprint, r.modulo, r.precision]
+          .concat((r.esEpica && r.hus || []).map(function (h) { return h.id + ' ' + h.asunto; })).join(' ').toLowerCase();
         if (txt.indexOf(q) === -1) return false;
       }
       return true;
     }).sort(function (a, b) {
       var va = a[o.campo], vb = b[o.campo], res;
       if (va instanceof Date || vb instanceof Date) res = (va ? va.getTime() : Infinity) - (vb ? vb.getTime() : Infinity);
+      else if (o.campo === 'husRel') res = ((a.hus || []).length - (b.hus || []).length);
       else if (o.campo === 'avance') res = (va === null || va === undefined ? -1 : va) - (vb === null || vb === undefined ? -1 : vb);
       else if (['id', 'trabajoTotal', 'puntos', 'tiempo'].indexOf(o.campo) !== -1) res = Number(va) - Number(vb) || String(va).localeCompare(String(vb));
       else res = String(va || '').localeCompare(String(vb || ''), 'es');
@@ -1128,7 +1207,7 @@
   function renderDetalle() {
     var filas = filasDetalle();
     var o = estado.orden;
-    $('#contador-detalle').textContent = fmtNum.format(filas.length) + ' HU';
+    $('#contador-detalle').textContent = fmtNum.format(filas.length) + ' ' + U();
     $('#t-detalle').innerHTML = '<thead><tr>' + colsDetalle().map(function (c) {
       var flecha = o.campo === c[0] ? (o.asc ? ' ▲' : ' ▼') : '';
       return '<th><button class="btn-texto" data-orden="' + c[0] + '" style="all:unset;cursor:pointer">' + esc(c[1]) + flecha + '</button></th>';
@@ -1137,6 +1216,9 @@
         var v = r[c[0]];
         if (c[0] === 'fechaFin') v = fecha(v);
         if (c[0] === 'avance') return '<td class="num">' + (v === null || v === undefined ? '—' : pct(v, 0)) + '</td>';
+        if (c[0] === 'husRel') {
+          return '<td class="hus-rel">' + (r.esEpica ? (r.hus || []).map(function (h) { return '<span>' + esc(h.id) + ' · ' + esc(h.estado) + '</span>'; }).join('') : '<small>' + esc(r.tipo || '') + '</small>') + '</td>';
+        }
         var cls = c[0] === 'asunto' ? ' class="asunto"' : ['id', 'trabajoTotal', 'puntos', 'tiempo'].indexOf(c[0]) !== -1 ? ' class="num"' : '';
         if (c[0] === 'tiempo') v = v ? fmtDec.format(v) : '';
         if (c[0] === 'puntos') v = v || '';
@@ -1152,14 +1234,17 @@
   function exportarCsv() {
     var filas = filasDetalle();
     var csv = [colsDetalle().map(function (c) { return c[1]; })].concat(filas.map(function (r) {
-      return colsDetalle().map(function (c) { return c[0] === 'fechaFin' ? fecha(r[c[0]]) : r[c[0]]; });
+      return colsDetalle().map(function (c) {
+        if (c[0] === 'husRel') return r.esEpica ? (r.hus || []).map(function (h) { return h.id + ' (' + h.estado + ')'; }).join(', ') : r.tipo;
+        return c[0] === 'fechaFin' ? fecha(r[c[0]]) : r[c[0]];
+      });
     })).map(function (f) {
       return f.map(function (v) { v = String(v === null || v === undefined ? '' : v); return /[";\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(';');
     }).join('\r\n');
     var blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'detalle-hu.csv';
+    a.download = modoEpicas() ? 'detalle-epicas.csv' : 'detalle-hu.csv';
     a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
   }
@@ -1485,6 +1570,7 @@
     $('#cfg-estados').value = estado.config.estados.map(function (e) { return e[0] + ' => ' + e[1]; }).join('\n');
     $('#cfg-avance').value = estado.config.avance.acciones.map(function (x) { return x.accion + ' => ' + +(x.esfuerzo * 100).toFixed(2) + ' => ' + x.estados.join('; '); }).join('\n');
     $('#cfg-avance-actual').checked = !!estado.config.avance.incluirActual;
+    $('#cfg-avance-fijos').value = (estado.config.avance.fijos || []).map(function (f) { return f[0] + ' => ' + +(f[1] * 100).toFixed(2); }).join('\n');
     var dyd = estado.config.dyd;
     $('#cfg-dyd-tipo').value = dyd.tipo;
     $('#cfg-dyd').value = dyd.acciones.map(function (x) { return x.accion + ' => ' + +(x.esfuerzo * 100).toFixed(2) + ' => ' + x.estados.join('; '); }).join('\n');
@@ -1571,7 +1657,16 @@
     });
     if (error) { toast('Línea no válida: "' + error + '". Formato: Acción => % => estados separados por ;'); return; }
     if (!acciones.length) { toast('Agrega al menos una acción.'); return; }
-    estado.config.avance = { acciones: acciones, incluirActual: $('#cfg-avance-actual').checked };
+    var fijos = [], errFijo = '';
+    $('#cfg-avance-fijos').value.split(/\r?\n/).forEach(function (l) {
+      if (!l.trim()) return;
+      var p = l.split('=>').map(function (x) { return x.trim(); });
+      var n = Number(String(p[1] || '').replace('%', '').replace(',', '.'));
+      if (p.length !== 2 || !p[0] || isNaN(n)) { errFijo = errFijo || l; return; }
+      fijos.push([p[0], n / 100]);
+    });
+    if (errFijo) { toast('Línea no válida: "' + errFijo + '". Formato: Estado => %'); return; }
+    estado.config.avance = { version: I.AVANCE.version, acciones: acciones, incluirActual: $('#cfg-avance-actual').checked, fijos: fijos };
     guardar('avance', estado.config.avance);
     actualizar();
     var total = acciones.reduce(function (s, a) { return s + a.esfuerzo; }, 0);

@@ -218,7 +218,7 @@
       <section class="bloque" aria-labelledby="t-av-esfuerzo">
         <div class="bloque-cab">
           <h2 id="t-av-esfuerzo">Esfuerzo por acción</h2>
-          <p>Una HU suma el esfuerzo de las acciones anteriores a su estado. Se edita en Configuración.</p>
+          <p>Cada Historia de Usuario suma el % de la acción en la que está y el de las acciones anteriores; Entrega a Operaciones cuenta 90%. Se edita en Configuración.</p>
         </div>
         <div class="tabla-scroll"><table class="tabla av-esfuerzo" id="t-av-esfuerzo-tabla"></table></div>
       </section>
@@ -403,9 +403,11 @@
         </div>
         <div class="tarjeta ancho">
           <h3>Avance por estado</h3>
-          <p class="nota">Una acción por línea, en orden, con el formato <code>Acción =&gt; % del esfuerzo =&gt; estados del ERP separados por ;</code>. Los % deben sumar 100. Las HU en fase Cerrado (Entrega a Operaciones, Entrega cliente, cerradas) cuentan al 100% y los estados no mencionados suman 0%.</p>
+          <p class="nota">Una acción por línea, en orden, con el formato <code>Acción =&gt; % del esfuerzo =&gt; estados del ERP separados por ;</code>. Los % deben sumar 100. Entrega a Operaciones y Entrega cliente cuentan 90% (estados fijos, abajo); el resto de la fase Cerrado cuenta 100% y los estados no mencionados suman 0%. Con épicas, el avance de cada épica es el promedio de sus HU.</p>
           <textarea id="cfg-avance" rows="6" spellcheck="false"></textarea>
           <label class="check-cfg"><input type="checkbox" id="cfg-avance-actual"> Sumar también la acción del estado actual (si no, solo las anteriores)</label>
+          <p class="nota">Estados con porcentaje fijo, uno por línea con el formato <code>Estado =&gt; %</code>. Se aplican antes que la tabla de acciones.</p>
+          <textarea id="cfg-avance-fijos" rows="2" spellcheck="false" aria-label="Estados con porcentaje fijo"></textarea>
           <div class="zona-botones">
             <button class="btn btn-primario" id="btn-guardar-avance" type="button">Aplicar avance</button>
           </div>

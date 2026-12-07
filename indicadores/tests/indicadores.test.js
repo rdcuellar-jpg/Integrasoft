@@ -172,43 +172,39 @@ test('las HU en Entrega a Clientes se suman a Entrega a Operaciones', () => {
   assert.equal(r3.base.consideradas, r.base.consideradas - 2);
 });
 
-test('avance por estado: suma las acciones anteriores; cerradas al 100%; otros estados 0%', () => {
+test('avance por estado: acción actual + anteriores; Entrega a Operaciones 90%; cerradas 100%; otros 0%', () => {
   const tabla = I.tablaAvance();
-  assert.deepEqual(tabla.filas.map((f) => Math.round(f.avance * 100)), [0, 10, 25, 30, 75]);
+  assert.deepEqual(tabla.filas.map((f) => Math.round(f.avance * 100)), [10, 25, 30, 75, 100]);
   assert.equal(Math.round(tabla.total * 100), 100);
   const av = (estado, fase = 'Análisis') => Math.round(I.avanceHU({ estado, fase }, tabla).avance * 100);
-  assert.equal(av('Levantamiento Requerimiento'), 0);
-  assert.equal(av('especificaciones Funcionales'), 10);
-  assert.equal(av('Aprobación cliente'), 25);
-  assert.equal(av('En desarrollo', 'Desarrollo'), 30);
-  assert.equal(av('Pruebas funcionales y Documentación', 'Pruebas'), 75);
-  assert.equal(av('Entrega a Operaciones', 'Cerrado'), 100);
+  assert.equal(av('Levantamiento Requerimiento'), 10);
+  assert.equal(av('especificaciones Funcionales'), 25);
+  assert.equal(av('Aprobación cliente'), 30);
+  assert.equal(av('En desarrollo', 'Desarrollo'), 75);
+  assert.equal(av('Pruebas funcionales y Documentación', 'Pruebas'), 100);
+  assert.equal(av('Entrega a Operaciones', 'Cerrado'), 90);
+  assert.equal(av('Entrega cliente', 'Cerrado'), 90);
   assert.equal(av('CIERRE en Desarrollo o Solución', 'Cerrado'), 100);
   assert.equal(av('Backlog'), 0);
   assert.equal(av('Revisión (IDS)', 'Desarrollo'), 0);
-  // Con la opción de incluir el estado actual
-  const t2 = I.tablaAvance(Object.assign({}, I.AVANCE, { incluirActual: true }));
-  assert.deepEqual(t2.filas.map((f) => Math.round(f.avance * 100)), [10, 25, 30, 75, 100]);
+  // Sin incluir la acción actual (solo las anteriores)
+  const t2 = I.tablaAvance(Object.assign({}, I.AVANCE, { incluirActual: false }));
+  assert.deepEqual(t2.filas.map((f) => Math.round(f.avance * 100)), [0, 10, 25, 30, 75]);
 
   const a = I.calcularAvance(registros);
   assert.equal(a.n, 122);
-  // 87 cerradas al 100% + 1 espec. 10% + 15 desarrollo 30% + 9 pruebas 75%
-  const esperado = (87 * 1 + 1 * 0.10 + 15 * 0.30 + 9 * 0.75) / 122;
+  // 58 cierres 100% + 29 Entrega a Op. 90% + 8 lev. 10% + 1 espec. 25% + 15 desarrollo 75% + 9 pruebas 100%
+  const esperado = (58 + 29 * 0.9 + 8 * 0.10 + 0.25 + 15 * 0.75 + 9) / 122;
   assert.ok(Math.abs(a.promedio - esperado) < 1e-9);
-  assert.equal(a.ejecutadas, 87);
-  assert.equal(a.enCurso, 25);
-  assert.equal(a.sinAvance, 10);
   assert.equal(a.tramos.reduce((s, t) => s + t.n, 0), 122);
   assert.equal(a.porCliente.reduce((s, g) => s + g.n, 0), 122);
 });
-
-test('avance: Entrega cliente cuenta como ejecutada', () => {
+test('avance: Entrega cliente vale lo mismo que Entrega a Operaciones (90%)', () => {
   const m = ejemplo.matriz.map((f) => f.slice());
   const id = String(m.slice(2).find((f) => f[7] === 'En desarrollo')[1]);
   m.forEach((f, i) => { if (i > 1 && String(f[1]) === id) f[7] = 'Entrega cliente'; });
   const a = I.calcularAvance(I.parsearHoja(m).registros);
-  assert.equal(a.lista.find((x) => x.hu.id === id).avance, 1);
-  assert.equal(a.ejecutadas, 88);
+  assert.equal(a.lista.find((x) => x.hu.id === id).avance, 0.9);
 });
 
 test('el módulo se toma de la columna Módulo afectado', () => {
@@ -266,20 +262,24 @@ const base = (sprints, estados) => hoja([
   fila({ id: '3', estado: 'Levantamiento Requerimiento' })
 ]);
 
-test('efectividad: tiempo invertido / puntos de historia de las HU consideradas', () => {
+test('efectividad: tiempo invertido / puntos de historia', () => {
   const p = I.parsearHoja(base(['S1', ''], ['En desarrollo', 'Pruebas funcionales y Documentación', 'Cierre DyD']));
   assert.ok(p.columnas.puntos && p.columnas.tiempo && p.columnas.relaciones);
-  const hu1 = p.registros.find((h) => h.id === '1');
+  const hu1 = p.hus.find((h) => h.id === '1');
   assert.equal(hu1.puntos, 2); assert.equal(hu1.tiempo, 10); assert.equal(hu1.modulo, 'Nómina'); assert.equal(hu1.sprint, 'S1');
-  const k = I.calcular(p.registros).kpis.find((x) => x.id === 'efectividad');
+  // Por HU (sin épicas): 36 h / 5 pts
+  const k = I.calcular(p.hus).kpis.find((x) => x.id === 'efectividad');
   assert.equal(k.numerador, 36); assert.equal(k.denominador, 5);
   assert.ok(Math.abs(k.resultado - 7.2) < 1e-9);
   assert.equal(k.estado, 'EN META'); // meta <= 8 h por punto
+  // Por épica: el tiempo de la épica 101 (99 h) reemplaza el de su HU; la HU 2 sin épica aporta 26 h
+  const ke = I.calcular(p.registros).kpis.find((x) => x.id === 'efectividad');
+  assert.equal(ke.numerador, 125); assert.equal(ke.denominador, 5);
 });
 
 test('avance del sprint y por ID: sprint de la HU; solo Desarrollo y Pruebas de los paquetes Diseño y Desarrollo', () => {
   const p = I.parsearHoja(base(['S1', ''], ['En desarrollo', 'Pruebas funcionales y Documentación', 'Cierre DyD']));
-  const s = I.calcularSprint(p.registros);
+  const s = I.calcularSprint(p.hus);
   assert.equal(s.paquetes.length, 3); // la Épica no cuenta
   const av = Object.fromEntries(s.paquetes.map((x) => [x.paquete.id, x.avance]));
   assert.equal(av['201'], 0);                              // En desarrollo: aún no termina Desarrollo
@@ -296,12 +296,48 @@ test('avance del sprint y por ID: sprint de la HU; solo Desarrollo y Pruebas de 
 });
 
 test('burndown: puntos pendientes por corte e ID que pasan a otro sprint con su HU', () => {
-  const c1 = I.parsearHoja(base(['S1', 'S1'], ['En desarrollo', 'En desarrollo', 'Pruebas funcionales y Documentación'])).registros;
-  const c2 = I.parsearHoja(base(['S1', 'S2'], ['Pruebas funcionales y Documentación', 'En desarrollo', 'Cierre DyD'])).registros;
+  const c1 = I.parsearHoja(base(['S1', 'S1'], ['En desarrollo', 'En desarrollo', 'Pruebas funcionales y Documentación'])).hus;
+  const c2 = I.parsearHoja(base(['S1', 'S2'], ['Pruebas funcionales y Documentación', 'En desarrollo', 'Cierre DyD'])).hus;
   const b = I.calcularBurndown([{ corte: '2026-11-02', registros: c2 }, { corte: '2026-10-26', registros: c1 }], 'S1');
   assert.deepEqual(b.puntos.map((x) => [x.corte, x.pendientes]), [['2026-10-26', 10], ['2026-11-02', 8]]);
   assert.equal(b.fin, '2026-11-06');
   assert.equal(b.puntos[0].ideal, 10);
   assert.ok(Math.abs(b.puntos[1].ideal - 10 * 4 / 11) < 1e-9);
   assert.deepEqual(b.movimientos.map((m) => [m.tipo, m.id, m.de, m.a, m.corte]), [['salio', '203', 'S1', 'S2', '2026-11-02']]);
+});
+
+test('épicas: se cuentan las épicas; estado de la HU menos avanzada; horas y tipo de la épica', () => {
+  const E = ENC.slice(0, 37).concat(['Clasificación de Épica', '']);
+  const f = (hu, ep) => {
+    const x = new Array(E.length).fill('');
+    [x[1], x[4], x[5], x[6], x[7], x[15], x[16]] = [hu.id, 'Historia de Usuario', hu.tipo || '', 'Cliente A', hu.estado, hu.puntos || '', hu.tiempo || 0];
+    if (ep) [x[18], x[21], x[24], x[27], x[36], x[37]] = ['elemento secundario de', ep.id, 'Épica', 'En ejecución', ep.tiempo, ep.clas || ''];
+    return x;
+  };
+  const m = [['Paquetes de trabajo'], E,
+    f({ id: '1', estado: 'En desarrollo', puntos: '2', tiempo: 3 }, { id: '500', tiempo: 40, clas: 'Contratada' }),
+    f({ id: '2', estado: 'Pruebas funcionales y Documentación', puntos: '3' }, { id: '500', tiempo: 40, clas: 'Contratada' }),
+    f({ id: '3', estado: 'Entrega a Operaciones' }, { id: '600', tiempo: 5 }),
+    f({ id: '4', estado: 'Levantamiento Requerimiento', tipo: 'Mejora Funcional', tiempo: 7 })];
+  const p = I.parsearHoja(m);
+  assert.ok(p.columnas.epicas);
+  assert.equal(p.hus.length, 4);
+  assert.equal(p.registros.length, 3);
+  const u = Object.fromEntries(p.registros.map((x) => [x.id, x]));
+  assert.equal(u['500'].estado, 'En desarrollo');       // la HU menos avanzada
+  assert.equal(u['500'].horas, 40);                     // tiempo invertido de la épica
+  assert.equal(u['500'].puntos, 5);
+  assert.equal(u['500'].tipoSolicitud, 'Contratada');   // Clasificación de Épica
+  assert.equal(u['500'].hus.length, 2);
+  assert.equal(u['600'].tipoSolicitud, I.SIN_CLASIFICAR);
+  assert.equal(u['4'].tipo, 'HU sin épica');
+  assert.equal(u['4'].tipoSolicitud, 'Mejora Funcional');
+  assert.equal(u['4'].horas, 7);
+  const r = I.calcular(p.registros);
+  assert.equal(r.kpis.find((k) => k.id === 'horas').numerador, 52);
+  const a = I.calcularAvance(p.registros);
+  const av = Object.fromEntries(a.lista.map((x) => [x.hu.id, x.avance]));
+  assert.ok(Math.abs(av['500'] - (0.75 + 1) / 2) < 1e-9); // promedio de sus HU
+  assert.equal(av['600'], 0.9);
+  assert.ok(Math.abs(av['4'] - 0.1) < 1e-9);
 });

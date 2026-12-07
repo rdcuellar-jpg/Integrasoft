@@ -763,3 +763,8 @@ main { max-width: 1360px; margin: 0 auto; padding: 18px 28px 56px; }
 .dlg .zona-botones { justify-content: flex-end; margin-top: 18px; }
 .sc-valor .unidad { font-size: 13px; font-weight: 600; white-space: nowrap; }
 #t-informes-tabla select[data-inf-tipo] { min-width: 108px; }
+
+/* Detalle con épicas: Historias de Usuario relacionadas */
+.hus-rel { min-width: 180px; }
+.hus-rel span { display: block; white-space: nowrap; font-size: 12px; line-height: 1.5; }
+.hus-rel small { color: var(--text-muted); }
